@@ -1,0 +1,88 @@
+{
+	"license": "MIT",
+	"name": "@turystack/infra",
+	"description": "Deploys a Turystack project to AWS from one typed declaration, infra/infra.ts: Pulumi underneath, one stack per stage, --stage always explicit.",
+	"private": false,
+	"version": "1.0.0",
+	"type": "module",
+	"packageManager": "pnpm@10.12.3",
+	"sideEffects": false,
+	"main": "./dist/index.js",
+	"module": "./dist/index.js",
+	"types": "./dist/index.d.ts",
+	"bin": {
+		"turystack-infra": "./dist/cli.js"
+	},
+	"exports": {
+		".": {
+			"types": "./dist/index.d.ts",
+			"import": "./dist/index.js",
+			"default": "./dist/index.js"
+		},
+		"./architecture": {
+			"types": "./dist/architecture.d.ts",
+			"import": "./dist/architecture.js",
+			"default": "./dist/architecture.js"
+		},
+		"./names": {
+			"types": "./dist/names.d.ts",
+			"import": "./dist/names.js",
+			"default": "./dist/names.js"
+		},
+		"./site-config": {
+			"types": "./dist/site-config.d.ts",
+			"import": "./dist/site-config.js",
+			"default": "./dist/site-config.js"
+		}
+	},
+	"publishConfig": {
+		"access": "public"
+	},
+	"engines": {
+		"node": ">=22.18"
+	},
+	"files": [
+		"dist"
+	],
+	"scripts": {
+		"build": "node --eval \"require('node:fs').rmSync('dist', { force: true, recursive: true })\" && tsc -p tsconfig.build.json",
+		"typecheck": "tsc --noEmit",
+		"test": "vitest run",
+		"test:cov": "vitest run --coverage",
+		"lint": "biome lint ./src",
+		"check": "biome check ./src",
+		"check:fix": "biome check --write ./src",
+		"prepack": "pnpm run build"
+	},
+	"repository": {
+		"type": "git",
+		"url": "https://github.com/turystack/infra.git"
+	},
+	"dependencies": {
+		"@pulumi/aws": "7.54.0",
+		"@pulumi/pulumi": "3.274.1",
+		"@pulumi/random": "4.21.6",
+		"@turystack/nestjs-config": "^1.1.0"
+	},
+	"devDependencies": {
+		"@biomejs/biome": "2.5.4",
+		"@types/node": "^24.0.0",
+		"@vitest/coverage-v8": "^4.1.10",
+		"typescript": "^7.0.2",
+		"vite": "^8.1.5",
+		"vitest": "^4.1.10"
+	},
+	"turystack": {
+		"catalog": {
+			"level": "with-approval",
+			"area": "Project, deploy and quality",
+			"purpose": "Publishes the project on AWS from one file",
+			"useWhen": "The project is ready to leave the machine; the file is there since the start, and the ok is for publishing",
+			"instead": "Another cloud, or resources made by hand in the AWS console",
+			"requires": "An AWS account, with its cost",
+			"approval": {
+				"aws-deploy": "Publishing a stage: an AWS account and its monthly bill"
+			}
+		}
+	}
+}
