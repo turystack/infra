@@ -1511,6 +1511,14 @@ export async function previousCommand(
 	return previous
 }
 
+/** The commit the stage runs now: what a rollback leaves. */
+export async function currentCommand(
+	context: CommandContext,
+	stage: Stage,
+): Promise<string> {
+	return (await readRecord(context, stage))?.deployments.at(-1)?.sha ?? ''
+}
+
 /** `/config.json` of a site, as the infra writes it for the stage. */
 export async function configJsonCommand(
 	context: CommandContext,

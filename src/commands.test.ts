@@ -19,6 +19,7 @@ import {
 	type CommandContext,
 	checkActiveReceiptRuleSet,
 	configJsonCommand,
+	currentCommand,
 	deployApiCommand,
 	deployBlueprintCommand,
 	deployRealtimeCommand,
@@ -1001,6 +1002,7 @@ describe('the deploy record', () => {
 		})
 
 		expect(await previousCommand(context, 'prd')).toBe('aaa')
+		expect(await currentCommand(context, 'prd')).toBe('bbb')
 
 		await recordCommand(context, 'prd', 'ccc', '3')
 
@@ -1034,6 +1036,7 @@ describe('the deploy record', () => {
 		await expect(previousCommand(context, 'dev')).rejects.toThrow(
 			'dev has no deploy before the current one',
 		)
+		expect(await currentCommand(context, 'dev')).toBe('')
 	})
 })
 

@@ -136,7 +136,7 @@ describe('sharedProgram', () => {
 			'repo:acme-org/acme:environment:dev ← main.yml@refs/heads/main nightly.yml@refs/heads/main rollback.yml@refs/heads/main',
 			'repo:acme-org/acme:environment:dev-tests ← main.yml@refs/heads/main nightly.yml@refs/heads/main',
 			'repo:acme-org/acme:environment:prd ← release.yml@refs/tags/v* rollback.yml@refs/heads/main',
-			'repo:acme-org/acme:environment:prd-tests ← release.yml@refs/tags/v*',
+			'repo:acme-org/acme:environment:prd-tests ← nightly.yml@refs/heads/main release.yml@refs/tags/v*',
 			'repo:acme-org/acme:environment:stg ← nightly.yml@refs/heads/main release.yml@refs/tags/v* rollback.yml@refs/heads/main',
 			'repo:acme-org/acme:environment:stg-tests ← nightly.yml@refs/heads/main release.yml@refs/tags/v*',
 		])

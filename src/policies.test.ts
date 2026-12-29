@@ -747,7 +747,7 @@ describe('trust policies', () => {
 		])
 		expect(roles('prd')).toEqual([
 			'release rollback',
-			'release',
+			'nightly release',
 		])
 
 		for (const stage of [

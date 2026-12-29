@@ -29,7 +29,7 @@ describe('the environments', () => {
 			'stg: branch main, tag v*',
 			'stg-tests: branch main, tag v*',
 			'prd: branch main, tag v*',
-			'prd-tests: tag v*',
+			'prd-tests: branch main, tag v*',
 			'prd-approval: tag v* · reviewers',
 		])
 	})
@@ -47,7 +47,7 @@ describe('the environments', () => {
 			),
 		).toEqual([
 			'prd: branch main, tag v*',
-			'prd-tests: tag v*',
+			'prd-tests: branch main, tag v*',
 			'prd-approval: tag v* · reviewers',
 		])
 		expect(
@@ -213,6 +213,7 @@ describe('configureGitHubRepository', () => {
 			'gh api --method DELETE repos/acme-org/acme/environments/prd/deployment-branch-policies/2',
 			'gh api --method POST repos/acme-org/acme/environments/prd/deployment-branch-policies --input -',
 			'gh api --method PUT repos/acme-org/acme/environments/prd-tests --input -',
+			'gh api --method POST repos/acme-org/acme/environments/prd-tests/deployment-branch-policies --input -',
 			'gh api --method POST repos/acme-org/acme/environments/prd-tests/deployment-branch-policies --input -',
 			'gh api --method PUT repos/acme-org/acme/environments/prd-approval --input -',
 			'gh api --method POST repos/acme-org/acme/environments/prd-approval/deployment-branch-policies --input -',

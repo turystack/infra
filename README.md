@@ -117,8 +117,7 @@ on developer machines only. Everything else then knows only those stages:
 - the preview role, and the pull request's Infra Preview, exist only with
   `dev`: it reads the `dev` stack, and no pull request reads another stage's
   state;
-- the Nightly's Discord notice needs `dev` (`notifyStage`): `prd-tests`
-  takes only `v*` tags;
+- `turystack-infra notify` reads the webhook of `dev` (`notifyStage`);
 - `--stage` takes only a declared stage, `infraProblems` checks `PerStage`
   values only on them, and the architecture document lists only them.
 
@@ -923,7 +922,7 @@ the ref it was read at — is one the role lists (`githubTrustPolicy`,
 | `prd-<project>-deploy` | `prd` | `release.yml` @ `refs/tags/v*`; `rollback.yml` @ the base branch |
 | `dev-<project>-tests` | `dev-tests` | `main.yml`, `nightly.yml` @ the base branch |
 | `stg-<project>-tests` | `stg-tests` | `release.yml` @ `refs/tags/v*`; `nightly.yml` @ the base branch |
-| `prd-<project>-tests` | `prd-tests` | `release.yml` @ `refs/tags/v*` |
+| `prd-<project>-tests` | `prd-tests` | `release.yml` @ `refs/tags/v*`; `nightly.yml` @ the base branch (the Test Sweeper alone) |
 | a stage of the project's own (`qa`) | `qa`, `qa-tests` | the same as `stg` |
 | `<project>-preview` | — (pull request) | `pull-request.yml` @ `refs/pull/*/merge` |
 
@@ -931,7 +930,7 @@ So a job of another workflow, a new workflow file, or one of these
 dispatched from another branch is refused even in the right environment;
 Rollback deploys `prd` without the release approval, by design, but only
 from the base branch. A **test role** is what E2E Smoke, E2E Full, the
-Test Sweeper and the Nightly's failure notice assume — they run the suite's
+Test Sweeper assume — they run the suite's
 code and every dependency it installs: it reads only the suite's parameters,
 by name (`API_URL`, `TEST_API_KEY`, every site's address, and in `dev`
 `DISCORD_WEBHOOK_URL`), decrypts them through SSM and, with `workers()`,
@@ -952,8 +951,8 @@ converges, so it runs again safely:
 - **Environments** (`githubEnvironments`): each one the workflows name,
   with custom deployment branch policies equal to the refs its role trusts
   (a policy nobody declared is deleted) — `dev`, `dev-tests`: the base
-  branch; `stg`, `stg-tests`, `prd`: `v*` tags and the base branch;
-  `prd-tests`: `v*` tags; `prd-approval`: `v*` tags, with the release
+  branch; `stg`, `stg-tests`, `prd`, `prd-tests`: `v*` tags and the base
+  branch; `prd-approval`: `v*` tags, with the release
   approvers as required reviewers.
 - **Rulesets** (`githubRulesets`, updated by name): `Base Branch` — no
   deletion, no force push, changes through a pull request with one

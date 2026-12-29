@@ -15,6 +15,7 @@ import {
 	type CommandContext,
 	checkActiveReceiptRuleSet,
 	configJsonCommand,
+	currentCommand,
 	deployApiCommand,
 	deployBlueprintCommand,
 	deployRealtimeCommand,
@@ -530,9 +531,13 @@ async function main(): Promise<number> {
 			process.stdout.write(`${previous}\n`)
 
 			if (process.env.GITHUB_OUTPUT) {
-				await writeFile(process.env.GITHUB_OUTPUT, `sha=${previous}\n`, {
-					flag: 'a',
-				})
+				await writeFile(
+					process.env.GITHUB_OUTPUT,
+					`sha=${previous}\ncurrent=${await currentCommand(context, stage)}\n`,
+					{
+						flag: 'a',
+					},
+				)
 			}
 
 			return 0

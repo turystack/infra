@@ -52,8 +52,9 @@ export function testEnvironmentName(stage: Stage): string {
 
 /**
  * The workflows whose jobs may assume a stage's test role: E2E Smoke after
- * Main's deploy of `dev` and a Release's of every other stage, and, outside
- * `prd`, the Nightly's E2E Full, Test Sweeper and failure notice.
+ * Main's deploy of `dev` and a Release's of every other stage, and the
+ * Nightly's Test Sweeper of every stage — `prd` too, where a smoke leaves
+ * test data as anywhere else — and E2E Full of `dev`.
  */
 export function testRoleWorkflows(stage: Stage): readonly WorkflowId[] {
 	if (stage === 'dev') {
@@ -63,20 +64,17 @@ export function testRoleWorkflows(stage: Stage): readonly WorkflowId[] {
 		]
 	}
 
-	return stage === 'prd'
-		? [
-				'release',
-			]
-		: [
-				'nightly',
-				'release',
-			]
+	return [
+		'nightly',
+		'release',
+	]
 }
 
 /**
  * The workflows whose jobs may assume a stage's deploy role: `dev` is
  * deployed by Main, every other stage by a Release; each but `prd` is
- * drift-checked by the Nightly, and Rollback reaches all of them — `prd`
+ * drift-checked by the Nightly — which reaches `prd` with its test role
+ * alone, never this one — and Rollback reaches all of them — `prd`
  * without approval, by design, but only from the base branch. Without `dev`
  * among `stages`, the build stage trusts Main too: its App Build stores the
  * commit's artifacts with that stage's role, without deploying it.
@@ -86,7 +84,9 @@ export function deployRoleWorkflows(
 	stages: readonly Stage[] = STAGES,
 ): readonly WorkflowId[] {
 	const workflows: readonly WorkflowId[] = [
-		...testRoleWorkflows(stage),
+		...testRoleWorkflows(stage).filter(
+			(workflow) => stage !== 'prd' || workflow !== 'nightly',
+		),
 		'rollback',
 	]
 	const builds = inPromotionOrder(stages)[0]
@@ -102,8 +102,8 @@ export function deployRoleWorkflows(
 /**
  * The stage whose Discord webhook the Nightly posts a failure to, among the
  * declared ones: `dev`, whose test environment the base branch reaches.
- * Undefined without `dev` — `prd-tests` only takes `v*` tags, so the Nightly
- * then only fails, with GitHub's own notice.
+ * Undefined without `dev`: the Nightly then only fails, with GitHub's own
+ * notice.
  */
 export function notifyStage(
 	stages: readonly Stage[] = STAGES,
