@@ -2604,6 +2604,7 @@ describe('a test role runs a suite, and deploys nothing', () => {
 
 describe('a role is assumed only by its environment, its workflows and their refs', () => {
 	const REPOSITORY = 'acme-org/acme'
+	const SUBJECT_PREFIX = 'repo:acme-org@11/acme@22'
 	const workflow = (file: string, ref: string) =>
 		`${REPOSITORY}/.github/workflows/${file}@${ref}`
 	const MAIN = 'refs/heads/main'
@@ -2640,8 +2641,8 @@ describe('a role is assumed only by its environment, its workflows and their ref
 				'token.actions.githubusercontent.com:job_workflow_ref':
 					claims.jobWorkflowRef,
 				'token.actions.githubusercontent.com:sub': claims.pullRequest
-					? `repo:${REPOSITORY}:pull_request`
-					: `repo:${REPOSITORY}:environment:${claims.environment}`,
+					? `${SUBJECT_PREFIX}:pull_request`
+					: `${SUBJECT_PREFIX}:environment:${claims.environment}`,
 			},
 			resource: 'arn:aws:iam::123456789012:role/any',
 		}
@@ -2657,6 +2658,7 @@ describe('a role is assumed only by its environment, its workflows and their ref
 					environment: stage,
 					workflows: deployRoleWorkflows(stage),
 				},
+				subjectPrefix: SUBJECT_PREFIX,
 			}),
 		)
 	const testTrust = (stage: Stage) =>
@@ -2669,6 +2671,7 @@ describe('a role is assumed only by its environment, its workflows and their ref
 					environment: `${stage}-tests`,
 					workflows: testRoleWorkflows(stage),
 				},
+				subjectPrefix: SUBJECT_PREFIX,
 			}),
 		)
 

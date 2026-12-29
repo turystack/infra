@@ -437,6 +437,32 @@ export function amplifyAppNames(region: string): Command {
 	]
 }
 
+/** A read of the region that needs nothing to exist: whether the account may use it. */
+export function regionRead(region: string): Command {
+	return [
+		'aws',
+		'ecr',
+		'describe-repositories',
+		'--region',
+		region,
+		'--max-items',
+		'1',
+	]
+}
+
+/** The same for the certificates CloudFront reads, always in `us-east-1`. */
+export function certificatesRead(): Command {
+	return [
+		'aws',
+		'acm',
+		'list-certificates',
+		'--region',
+		'us-east-1',
+		'--max-items',
+		'1',
+	]
+}
+
 /**
  * The name of the receipt rule set active in the region: `None` (from
  * `--output text`) when no rule set is active, since SES then answers

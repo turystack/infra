@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 
 import { ACME } from './__fixtures__/declaration.js'
-import type { Shell } from './commands.js'
+import { CommandFailure, type Shell } from './commands.js'
 import {
 	deployRoleWorkflows,
 	githubEnvironments,
@@ -10,7 +10,11 @@ import {
 	testEnvironmentName,
 	testRoleWorkflows,
 } from './github.js'
-import { configureGitHubRepository } from './github-settings.js'
+import {
+	configureGitHubRepository,
+	readGitHubRepository,
+	unprotectedNotice,
+} from './github-settings.js'
 
 describe('the environments', () => {
 	it('limits each environment to the base branch, where every workflow a role trusts runs', () => {
@@ -124,7 +128,7 @@ describe('the environments', () => {
 })
 
 /** A `gh` that answers from a table and records every call with its body. */
-function fakeGitHub(answers: Record<string, string>) {
+function fakeGitHub(answers: Record<string, string | Error>) {
 	const calls: {
 		command: string
 		input?: unknown
@@ -139,7 +143,13 @@ function fakeGitHub(answers: Record<string, string>) {
 					options.input === undefined ? undefined : JSON.parse(options.input),
 			})
 
-			return answers[line] ?? ''
+			const answer = answers[line] ?? ''
+
+			if (answer instanceof Error) {
+				throw answer
+			}
+
+			return answer
 		},
 	}
 
@@ -246,5 +256,111 @@ describe('configureGitHubRepository', () => {
 			'gh api --paginate user --jq .login',
 		)
 		expect(calls.some((call) => call.command.includes('--method'))).toBe(false)
+	})
+})
+
+const RULESETS =
+	'gh api --paginate repos/acme-org/acme/rulesets --jq .[] | "\\(.id) \\(.name)"'
+const SUBJECT = 'gh api repos/acme-org/acme/actions/oidc/customization/sub'
+
+/** What gh prints, and exits 1, in a private repository on the Free plan. */
+const FREE_PLAN = new CommandFailure(
+	'gh api exited 1',
+	'{"message":"Upgrade to GitHub Pro or make this repository public to enable this feature.","status":"403"}',
+)
+
+describe('readGitHubRepository', () => {
+	it('takes the name GitHub gives the repository in its tokens, ids included', async () => {
+		const { shell } = fakeGitHub({
+			[SUBJECT]:
+				'{"use_default":true,"use_immutable_subject":true,"sub_claim_prefix":"repo:acme-org@11/acme@22"}',
+		})
+
+		await expect(readGitHubRepository('acme-org/acme', shell)).resolves.toEqual(
+			{
+				hasRulesets: true,
+				subjectPrefix: 'repo:acme-org@11/acme@22',
+			},
+		)
+	})
+
+	it('falls back to the plain name, and says when the plan has no rulesets', async () => {
+		const { shell } = fakeGitHub({
+			[RULESETS]: FREE_PLAN,
+			[SUBJECT]: '{"use_default":true}',
+		})
+
+		await expect(readGitHubRepository('acme-org/acme', shell)).resolves.toEqual(
+			{
+				hasRulesets: false,
+				subjectPrefix: 'repo:acme-org/acme',
+			},
+		)
+	})
+
+	it('refuses a customised subject, and any failure that is not the plan', async () => {
+		await expect(
+			readGitHubRepository(
+				'acme-org/acme',
+				fakeGitHub({
+					[SUBJECT]: '{"use_default":false}',
+				}).shell,
+			),
+		).rejects.toThrow('customises the subject of its OIDC tokens')
+		await expect(
+			readGitHubRepository(
+				'acme-org/acme',
+				fakeGitHub({
+					[RULESETS]: new CommandFailure('exited 1', '{"message":"Not Found"}'),
+					[SUBJECT]: '{"use_default":true}',
+				}).shell,
+			),
+		).rejects.toThrow('exited 1')
+	})
+})
+
+describe('configureGitHubRepository on a plan without protection', () => {
+	it('goes on, and says each thing left unprotected', async () => {
+		const { calls, shell } = fakeGitHub({
+			'gh api --method POST repos/acme-org/acme/environments/prd/deployment-branch-policies --input -':
+				FREE_PLAN,
+			'gh api --paginate user --jq .login': 'owner\n',
+			'gh api --paginate users/owner --jq .id': '42\n',
+			[RULESETS]: FREE_PLAN,
+		})
+		const lines: string[] = []
+
+		await configureGitHubRepository({
+			declaration: DECLARATION,
+			log: (line) => lines.push(line),
+			shell,
+		})
+
+		expect(lines.filter((line) => line.startsWith('NOT PROTECTED'))).toEqual([
+			"NOT PROTECTED — GitHub environment prd: the repository's plan cannot limit it to main.",
+			unprotectedNotice('main'),
+		])
+		expect(
+			calls.some((call) =>
+				call.command.includes('--method POST repos/acme-org/acme/rulesets'),
+			),
+		).toBe(false)
+	})
+
+	it('still fails on any other refusal', async () => {
+		const { shell } = fakeGitHub({
+			'gh api --method PUT repos/acme-org/acme/environments/dev --input -':
+				new CommandFailure('exited 1', '{"message":"Must have admin rights"}'),
+			'gh api --paginate user --jq .login': 'owner\n',
+			'gh api --paginate users/owner --jq .id': '42\n',
+		})
+
+		await expect(
+			configureGitHubRepository({
+				declaration: DECLARATION,
+				log: () => undefined,
+				shell,
+			}),
+		).rejects.toThrow('exited 1')
 	})
 })

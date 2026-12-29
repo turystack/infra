@@ -703,6 +703,7 @@ describe('trust policies', () => {
 					environment: 'prd',
 					workflows: deployRoleWorkflows('prd'),
 				},
+				subjectPrefix: 'repo:acme-org@11/acme@22',
 			}).Statement,
 		).toEqual([
 			{
@@ -713,7 +714,7 @@ describe('trust policies', () => {
 					StringEquals: {
 						'token.actions.githubusercontent.com:aud': 'sts.amazonaws.com',
 						'token.actions.githubusercontent.com:sub':
-							'repo:acme-org/acme:environment:prd',
+							'repo:acme-org@11/acme@22:environment:prd',
 					},
 					StringLike: {
 						'token.actions.githubusercontent.com:job_workflow_ref': [
@@ -736,13 +737,14 @@ describe('trust policies', () => {
 			baseBranch: 'main',
 			repository: 'acme-org/acme',
 			subject: 'pull_request',
+			subjectPrefix: 'repo:acme-org@11/acme@22',
 		}).Statement[0]
 
 		expect(preview?.Condition).toEqual({
 			StringEquals: {
 				'token.actions.githubusercontent.com:aud': 'sts.amazonaws.com',
 				'token.actions.githubusercontent.com:sub':
-					'repo:acme-org/acme:pull_request',
+					'repo:acme-org@11/acme@22:pull_request',
 			},
 			StringLike: {
 				'token.actions.githubusercontent.com:job_workflow_ref': [

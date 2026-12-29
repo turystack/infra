@@ -13,7 +13,9 @@ import { checkInfra } from './check.js'
 import {
 	blueprintAccessToken,
 	type CommandContext,
+	CommandFailure,
 	checkActiveReceiptRuleSet,
+	checkRegions,
 	configJsonCommand,
 	currentCommand,
 	deployApiCommand,
@@ -50,7 +52,12 @@ import {
 	withExistingZone,
 	zoneNameServers,
 } from './domain.js'
-import { configureGitHubRepository } from './github-settings.js'
+import { DEFAULT_BASE_BRANCH } from './github.js'
+import {
+	configureGitHubRepository,
+	readGitHubRepository,
+	unprotectedNotice,
+} from './github-settings.js'
 import { loadValidInfra } from './load.js'
 import {
 	domainNameServersParameter,
@@ -139,7 +146,9 @@ const shell: Shell = {
 				if (code === 0) {
 					resolve(output)
 				} else {
-					reject(new Error(`${command.join(' ')} exited ${code}`))
+					reject(
+						new CommandFailure(`${command.join(' ')} exited ${code}`, output),
+					)
 				}
 			})
 
@@ -309,6 +318,19 @@ async function main(): Promise<number> {
 			'repository in infra/infra.ts',
 		)
 
+		// Before anything is created: the region the account may use, and what
+		// GitHub answers of the repository — how its tokens name it, which the
+		// roles trust, and whether its plan protects the base branch.
+		await checkRegions(declaration, shell)
+
+		const github = await readGitHubRepository(repository, shell)
+
+		if (!github.hasRulesets) {
+			process.stdout.write(
+				`${unprotectedNotice(declaration.baseBranch ?? DEFAULT_BASE_BRANCH)}\n`,
+			)
+		}
+
 		// Before anything is created: another project's active SES rule set
 		// would be replaced by the test inbox's, so bootstrap refuses.
 		await checkActiveReceiptRuleSet(declaration, shell)
@@ -336,6 +358,7 @@ async function main(): Promise<number> {
 
 		const shared = await engine.bootstrap(
 			repository,
+			github.subjectPrefix,
 			githubAccessToken,
 			kept.length > 0 ? kept : undefined,
 		)

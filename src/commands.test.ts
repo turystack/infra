@@ -18,6 +18,7 @@ import {
 	blueprintAccessToken,
 	type CommandContext,
 	checkActiveReceiptRuleSet,
+	checkRegions,
 	configJsonCommand,
 	currentCommand,
 	deployApiCommand,
@@ -1344,6 +1345,67 @@ describe('blueprintAccessToken', () => {
 		await expect(failure).rejects.toThrow(
 			"aws ssm put-parameter --region us-east-1 --type SecureString --name /acme/AMPLIFY_GITHUB_ACCESS_TOKEN --value '<token>'",
 		)
+	})
+})
+
+describe('checkRegions', () => {
+	it("reads the project's region, and us-east-1 only for a domain's certificates", async () => {
+		const plain = fake()
+		const withDomain = fake()
+
+		await checkRegions(
+			{
+				...ACME,
+				domain: undefined,
+				region: 'us-east-2',
+			},
+			plain.context.shell,
+		)
+		await checkRegions(
+			{
+				...ACME,
+				domain: {
+					zone: 'acme.com',
+				},
+				region: 'us-east-2',
+			},
+			withDomain.context.shell,
+		)
+
+		expect(plain.commands).toEqual([
+			'aws ecr describe-repositories --region us-east-2 --max-items 1',
+		])
+		expect(withDomain.commands).toEqual([
+			'aws ecr describe-repositories --region us-east-2 --max-items 1',
+			'aws acm list-certificates --region us-east-1 --max-items 1',
+		])
+	})
+
+	it('stops with what to change when AWS refuses either', async () => {
+		const declaration: InfraDeclaration = {
+			...ACME,
+			domain: {
+				zone: 'acme.com',
+			},
+			region: 'us-east-2',
+		}
+
+		await expect(
+			checkRegions(
+				declaration,
+				fake({
+					'aws ecr describe-repositories': new Error('denied'),
+				}).context.shell,
+			),
+		).rejects.toThrow('Could not read us-east-2')
+		await expect(
+			checkRegions(
+				declaration,
+				fake({
+					'aws acm list-certificates': new Error('denied'),
+				}).context.shell,
+			),
+		).rejects.toThrow('Could not read ACM in us-east-1')
 	})
 })
 

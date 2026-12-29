@@ -79,6 +79,7 @@ async function bootstrap(
 			githubAccessToken: githubAccessToken ?? undefined,
 			repository: 'acme-org/acme',
 			secretsKeyArn: 'arn:aws:kms:us-east-1:123456789012:key/state',
+			subjectPrefix: 'repo:acme-org@11/acme@22',
 		},
 	)()
 
@@ -132,13 +133,13 @@ describe('sharedProgram', () => {
 						.join(' ')}`,
 			),
 		).toEqual([
-			'repo:acme-org/acme:pull_request ← pull-request.yml@refs/pull/*/merge',
-			'repo:acme-org/acme:environment:dev ← main.yml@refs/heads/main nightly.yml@refs/heads/main rollback.yml@refs/heads/main',
-			'repo:acme-org/acme:environment:dev-tests ← main.yml@refs/heads/main nightly.yml@refs/heads/main',
-			'repo:acme-org/acme:environment:prd ← release.yml@refs/heads/main rollback.yml@refs/heads/main',
-			'repo:acme-org/acme:environment:prd-tests ← nightly.yml@refs/heads/main release.yml@refs/heads/main',
-			'repo:acme-org/acme:environment:stg ← nightly.yml@refs/heads/main release.yml@refs/heads/main rollback.yml@refs/heads/main',
-			'repo:acme-org/acme:environment:stg-tests ← nightly.yml@refs/heads/main release.yml@refs/heads/main',
+			'repo:acme-org@11/acme@22:pull_request ← pull-request.yml@refs/pull/*/merge',
+			'repo:acme-org@11/acme@22:environment:dev ← main.yml@refs/heads/main nightly.yml@refs/heads/main rollback.yml@refs/heads/main',
+			'repo:acme-org@11/acme@22:environment:dev-tests ← main.yml@refs/heads/main nightly.yml@refs/heads/main',
+			'repo:acme-org@11/acme@22:environment:prd ← release.yml@refs/heads/main rollback.yml@refs/heads/main',
+			'repo:acme-org@11/acme@22:environment:prd-tests ← nightly.yml@refs/heads/main release.yml@refs/heads/main',
+			'repo:acme-org@11/acme@22:environment:stg ← nightly.yml@refs/heads/main release.yml@refs/heads/main rollback.yml@refs/heads/main',
+			'repo:acme-org@11/acme@22:environment:stg-tests ← nightly.yml@refs/heads/main release.yml@refs/heads/main',
 		])
 		expect(
 			ofType(
@@ -772,6 +773,7 @@ describe('sharedProgram without a zone, with email', () => {
 			{
 				repository: 'acme-org/acme',
 				secretsKeyArn: 'arn:aws:kms:us-east-1:123456789012:key/state',
+				subjectPrefix: 'repo:acme-org@11/acme@22',
 			},
 		)()
 
@@ -871,6 +873,7 @@ describe('stageHostNames', () => {
 				githubAccessToken: 'github-token',
 				repository: 'acme-org/acme',
 				secretsKeyArn: 'arn:aws:kms:us-east-1:123456789012:key/state',
+				subjectPrefix: 'repo:acme-org@11/acme@22',
 			},
 		)()
 

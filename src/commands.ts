@@ -57,6 +57,7 @@ import {
 	apiDockerfile,
 	type Command,
 	callerAccount,
+	certificatesRead,
 	copyToS3,
 	type DeploymentRecord,
 	type DescribedTaskDefinition,
@@ -77,6 +78,7 @@ import {
 	putParameter,
 	readSecureParameter,
 	recordDeployment,
+	regionRead,
 	registerTaskDefinition,
 	rollBackDeployment,
 	runMigrationTask,
@@ -136,6 +138,16 @@ export type Shell = {
 			input?: string
 		},
 	): Promise<string>
+}
+
+/** A command that failed; `output` is what it printed, when it was captured. */
+export class CommandFailure extends Error {
+	constructor(
+		message: string,
+		readonly output: string,
+	) {
+		super(message)
+	}
 }
 
 /** What a stage's stack exported, as the deploy commands read it. */
@@ -1213,6 +1225,45 @@ export async function blueprintAccessToken(
 			'  4. Run bootstrap again. Amplify does not store the token: once the apps exist, delete the parameter and the token.',
 		].join('\n'),
 	)
+}
+
+/**
+ * Stops `bootstrap` when the account may not use the project's region, before
+ * anything is created: an account opened with AWS's new sign-up works in the
+ * region chosen there and refuses the others. A domain's sites also need
+ * `us-east-1`, where CloudFront reads their certificates.
+ */
+export async function checkRegions(
+	declaration: InfraDeclaration,
+	shell: Shell,
+): Promise<void> {
+	const { region } = declaration
+	const reads = [
+		{
+			command: regionRead(region),
+			hint: `Could not read ${region}; AWS's answer is above. If it denies the region, a new account may work in one only: set region in infra/infra.ts to the account's own, or have ${region} allowed, then run bootstrap again.`,
+		},
+		...(declaration.domain
+			? [
+					{
+						command: certificatesRead(),
+						hint: "Could not read ACM in us-east-1; AWS's answer is above. CloudFront reads the certificates of every site there, whatever the project's region: if the region is denied, have it allowed, then run bootstrap again.",
+					},
+				]
+			: []),
+	]
+
+	for (const { command, hint } of reads) {
+		try {
+			await shell.run(command, {
+				capture: true,
+			})
+		} catch (error) {
+			throw new Error(
+				`${hint}\n  ${error instanceof Error ? error.message : String(error)}`,
+			)
+		}
+	}
 }
 
 /**

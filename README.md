@@ -127,6 +127,18 @@ on developer machines only. Everything else then knows only those stages:
 same name) and `releaseApprovers` (the GitHub logins that
 bypass the rulesets; without it, the person who runs `bootstrap`).
 
+### A new AWS account
+
+- **One region:** an account opened with AWS's new sign-up may work only in the
+  region chosen there. `bootstrap` reads `region` before it creates anything
+  and stops with what to change. With a `domain`, ACM in `us-east-1` must be
+  allowed too: CloudFront reads the sites' certificates only there. The budget's
+  daily report calls Cost Explorer, whose one endpoint is `us-east-1`.
+- **Ten Lambdas at once:** a new account may start with 10 concurrent
+  executions for every function together. Ask for more in Service Quotas
+  (Lambda, "Concurrent executions") before real traffic.
+- **SES's sandbox:** step 5 below.
+
 ### A domain bought outside AWS
 
 `domain: { zone: 'acme.com', create: true }` serves both cases (`create` is
@@ -901,8 +913,10 @@ person running it, the repository's side of the roles' trust (below).
 
 Each role trusts GitHub's OIDC tokens of the declared repository, for the
 STS audience, when two claims hold: `sub` names the role's environment
-(`repo:<repository>:environment:<name>`, or `:pull_request` for the
-preview role), and `job_workflow_ref` — the workflow file the job runs and
+(`<subject prefix>:environment:<name>`, or `:pull_request` for the
+preview role; the prefix is what GitHub answers for the repository, which
+`bootstrap` reads: `repo:<owner>@<id>/<name>@<id>` in one created after July 15,
+2026, so a repository renamed or transferred runs `bootstrap` again), and `job_workflow_ref` — the workflow file the job runs and
 the ref it was read at — is one the role lists (`githubTrustPolicy`,
 `deployRoleWorkflows`, `testRoleWorkflows`). IAM reads
 `job_workflow_ref` and `ref` from GitHub's token as condition keys of
@@ -949,6 +963,12 @@ converges, so it runs again safely:
   deletion, no force push, changes through a pull request with one
   approving review; `Release Tags` — a `refs/tags/v*`, which a Release
   creates, is moved or deleted by nobody. The release approvers bypass both.
+
+A **private repository on GitHub's Free plan** has neither rulesets nor a
+branch limit on an environment. `bootstrap` says so before it creates
+anything, then goes on and prints each thing left `NOT PROTECTED`. The roles
+still trust only the generated workflows on the base branch, but whoever has
+write access can push there with no review.
 
 ### Artifacts written once
 

@@ -177,6 +177,8 @@ export function sharedProgram(
 		githubAccessToken?: string
 		repository: string
 		secretsKeyArn: string
+		/** How GitHub's tokens name the repository (`readGitHubRepository`). */
+		subjectPrefix: string
 	},
 ): () => Promise<SharedOutputs> {
 	return async () => {
@@ -482,6 +484,7 @@ export function sharedProgram(
 									environment: stage,
 									workflows: deployRoleWorkflows(stage, stages),
 								},
+								subjectPrefix: options.subjectPrefix,
 							}),
 						),
 					),
@@ -657,6 +660,7 @@ export function sharedProgram(
 									environment: testEnvironmentName(stage),
 									workflows: testRoleWorkflows(stage),
 								},
+								subjectPrefix: options.subjectPrefix,
 							}),
 						),
 					),
@@ -710,6 +714,7 @@ export function sharedProgram(
 					region,
 					repository: options.repository,
 					secretsKeyArn: options.secretsKeyArn,
+					subjectPrefix: options.subjectPrefix,
 				})
 			: undefined
 
@@ -1009,6 +1014,7 @@ function previewRole(context: {
 	region: string
 	repository: string
 	secretsKeyArn: string
+	subjectPrefix: string
 }): aws.iam.Role {
 	const { account, baseBranch, opts, project, region } = context
 	const preview = new aws.iam.Role(
@@ -1021,6 +1027,7 @@ function previewRole(context: {
 						baseBranch,
 						repository: context.repository,
 						subject: 'pull_request',
+						subjectPrefix: context.subjectPrefix,
 					}),
 				),
 			),

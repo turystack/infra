@@ -389,6 +389,7 @@ async function bootstrappedApps(
 		blueprintStages,
 		repository: 'acme-org/acme',
 		secretsKeyArn: 'arn:aws:kms:us-east-1:123456789012:key/state',
+		subjectPrefix: 'repo:acme-org@11/acme@22',
 	})()
 
 	await resolvedValue(outputs.previewRole)

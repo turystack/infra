@@ -1793,8 +1793,10 @@ export type TrustPolicyDocument = {
  * through GitHub's OIDC token — for the STS audience only, and only when
  * both of these hold:
  *
- * - `sub`: the job names the role's environment (`repo:<repository>:
- *   environment:<name>`), or, for the preview role, runs for a pull request;
+ * - `sub`: the job names the role's environment (`<subject prefix>:
+ *   environment:<name>`), or, for the preview role, runs for a pull request.
+ *   The prefix is what GitHub answers for the repository: with the ids of the
+ *   owner and the repository in those created after July 15, 2026;
  * - `job_workflow_ref`: the job runs one of `workflows`, read at the ref
  *   that workflow runs on, the base branch
  *   (`<repository>/.github/workflows/release.yml@refs/heads/main`). A job of
@@ -1811,6 +1813,8 @@ export function githubTrustPolicy(options: {
 	account: string
 	baseBranch: string
 	repository: string
+	/** How the repository's tokens name it: `repo:<owner>@<id>/<name>@<id>`. */
+	subjectPrefix: string
 	subject:
 		| 'pull_request'
 		| {
@@ -1821,13 +1825,13 @@ export function githubTrustPolicy(options: {
 	const { subject, workflows } =
 		options.subject === 'pull_request'
 			? {
-					subject: `repo:${options.repository}:pull_request`,
+					subject: `${options.subjectPrefix}:pull_request`,
 					workflows: [
 						'pull-request',
 					] as const,
 				}
 			: {
-					subject: `repo:${options.repository}:environment:${options.subject.environment}`,
+					subject: `${options.subjectPrefix}:environment:${options.subject.environment}`,
 					workflows: options.subject.workflows,
 				}
 
