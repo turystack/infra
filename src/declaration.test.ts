@@ -4,6 +4,8 @@ import { ACME, ACME_HOST } from './__fixtures__/declaration.js'
 import {
 	amplify,
 	apiArchitecture,
+	type BudgetDeclaration,
+	budget,
 	buildStage,
 	declaredStages,
 	defineInfra,
@@ -1036,6 +1038,61 @@ describe('realtime', () => {
 			}),
 		).toEqual([
 			'realtime: expected realtime({ authorizer: { bundle } })',
+		])
+	})
+})
+
+describe('budget', () => {
+	const problems = (change: Partial<BudgetDeclaration>) =>
+		infraProblems({
+			...ACME,
+			budget: {
+				...budget({
+					monthlyLimitUsd: 80,
+				}),
+				...change,
+			},
+		}).filter((problem) => problem.startsWith('budget'))
+
+	it('takes the limit alone', () => {
+		expect(problems({})).toEqual([])
+		expect(
+			infraProblems({
+				...ACME,
+				budget: {} as BudgetDeclaration,
+			}),
+		).toContain('budget: expected budget({ monthlyLimitUsd })')
+	})
+
+	it('says what is wrong before AWS would', () => {
+		expect(
+			problems({
+				alertAtPercent: [
+					1,
+					2,
+					3,
+					4,
+					5,
+					6,
+				],
+				anomaly: {
+					minimumUsd: 0,
+					percentAboveAverage: 50,
+				},
+				dailyReport: {
+					hour: 24,
+					timeZone: 'Sao_Paulo',
+					topServices: 0,
+				},
+				monthlyLimitUsd: 0,
+			}).map((problem) => problem.split(':')[0]),
+		).toEqual([
+			'budget.monthlyLimitUsd',
+			'budget.dailyReport.hour',
+			'budget.dailyReport.topServices',
+			'budget.dailyReport.timeZone',
+			'budget.alertAtPercent',
+			'budget.anomaly',
 		])
 	})
 })

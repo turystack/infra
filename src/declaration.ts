@@ -736,6 +736,123 @@ export function email(
 }
 
 /**
+ * What the AWS account may spend in a month, told in the Discord channel
+ * `#budget`: a report a day, by service, and AWS Budgets' warnings the
+ * moment a part of the limit is spent. It is the account's, not a stage's:
+ * `bootstrap` creates it, once.
+ */
+export type BudgetDeclaration = {
+	/** The percentages of the limit AWS Budgets warns at, on what was spent. */
+	alertAtPercent: readonly number[]
+	/** When a service's day is worth a line of its own; without it, never. */
+	anomaly?: {
+		/** The least it must cost above its average, in dollars. */
+		minimumUsd: number
+		/** How far above its average of the six days before, in percent. */
+		percentAboveAverage: number
+	}
+	dailyReport: {
+		/** The hour of the day it is posted at, 0 to 23, in `timeZone`. */
+		hour: number
+		/** An IANA name: `America/Sao_Paulo`. */
+		timeZone: string
+		/** How many services get a line; the others are summed in one. */
+		topServices: number
+	}
+	kind: 'budget'
+	monthlyLimitUsd: number
+}
+
+export function budget(options: {
+	alertAtPercent?: readonly number[]
+	anomaly?: BudgetDeclaration['anomaly']
+	dailyReport?: Partial<BudgetDeclaration['dailyReport']>
+	monthlyLimitUsd: number
+}): BudgetDeclaration {
+	return {
+		alertAtPercent: options.alertAtPercent ?? [
+			50,
+			80,
+			100,
+		],
+		anomaly: options.anomaly,
+		dailyReport: {
+			hour: 9,
+			timeZone: 'UTC',
+			topServices: 8,
+			...options.dailyReport,
+		},
+		kind: 'budget',
+		monthlyLimitUsd: options.monthlyLimitUsd,
+	}
+}
+
+/** AWS Budgets takes at most this many warnings a budget. */
+const MAXIMUM_BUDGET_ALERTS = 5
+
+function budgetProblems(value: Partial<BudgetDeclaration>): string[] {
+	if (value?.kind !== 'budget' || !value.dailyReport) {
+		return [
+			'budget: expected budget({ monthlyLimitUsd })',
+		]
+	}
+
+	const problems: string[] = []
+	const positive = (amount: unknown) =>
+		typeof amount === 'number' && Number.isFinite(amount) && amount > 0
+	const { hour, timeZone, topServices } = value.dailyReport
+	const alerts = value.alertAtPercent ?? []
+
+	if (!positive(value.monthlyLimitUsd)) {
+		problems.push(
+			`budget.monthlyLimitUsd: expected dollars above zero, got ${JSON.stringify(value.monthlyLimitUsd)}`,
+		)
+	}
+
+	if (!Number.isInteger(hour) || hour < 0 || hour > 23) {
+		problems.push(
+			`budget.dailyReport.hour: expected 0 to 23, got ${JSON.stringify(hour)}`,
+		)
+	}
+
+	if (!Number.isInteger(topServices) || topServices < 1 || topServices > 20) {
+		problems.push(
+			`budget.dailyReport.topServices: expected 1 to 20, got ${JSON.stringify(topServices)}`,
+		)
+	}
+
+	try {
+		new Intl.DateTimeFormat('en', {
+			timeZone,
+		})
+	} catch {
+		problems.push(
+			`budget.dailyReport.timeZone: expected an IANA name ('America/Sao_Paulo'), got ${JSON.stringify(timeZone)}`,
+		)
+	}
+
+	if (alerts.length > MAXIMUM_BUDGET_ALERTS || !alerts.every(positive)) {
+		problems.push(
+			`budget.alertAtPercent: expected at most ${MAXIMUM_BUDGET_ALERTS} percentages above zero, got ${JSON.stringify(alerts)}`,
+		)
+	}
+
+	if (
+		value.anomaly &&
+		!(
+			positive(value.anomaly.percentAboveAverage) &&
+			positive(value.anomaly.minimumUsd)
+		)
+	) {
+		problems.push(
+			'budget.anomaly: expected percentAboveAverage and minimumUsd above zero',
+		)
+	}
+
+	return problems
+}
+
+/**
  * `infra/infra.ts`: everything a project runs on, per stage. One literal
  * declaration; the stage is never in it — every command takes `--stage`.
  */
@@ -748,6 +865,8 @@ export type InfraDeclaration = {
 	 */
 	baseBranch?: string
 	blueprint?: AmplifyDeclaration
+	/** What the account may spend, told on Discord. Without it nothing is created. */
+	budget?: BudgetDeclaration
 	/**
 	 * Redis, for a project whose API shares state through it (a lock, a
 	 * cache). Optional: the sign-ins in progress of a project `create` writes
@@ -1559,6 +1678,10 @@ export function infraProblems(declaration: unknown): string[] {
 
 	if (declared.realtime !== undefined) {
 		problems.push(...realtimeProblems(declared))
+	}
+
+	if (declared.budget !== undefined) {
+		problems.push(...budgetProblems(declared.budget))
 	}
 
 	const api = declared.api

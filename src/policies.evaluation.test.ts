@@ -3246,13 +3246,33 @@ describe('the host: each role reaches its own part, under the stage boundary', (
 				resource: 'arn:aws:s3:::prd-acme-site-console-1a2b3c',
 			}).decision,
 		).toBe('Allow')
-		// No notification yet: the deploy role reaches no SNS topic.
-		expect(
-			authorize(deploy, {
-				action: 'sns:CreateTopic',
-				resource: `arn:aws:sns:${REGION}:${ACCOUNT}:prd-acme-alarms`,
-			}).decision,
-		).not.toBe('Allow')
+		// The stage's own topic and its subscription, and no other.
+		for (const [resource, decision] of [
+			[
+				'prd-acme-alarms',
+				'Allow',
+			],
+			[
+				'prd-acme-alarms:0f3c',
+				'Allow',
+			],
+			[
+				'dev-acme-alarms',
+				'ImplicitDeny',
+			],
+			[
+				'prd-acme-alarms-of-another',
+				'ImplicitDeny',
+			],
+		]) {
+			expect(
+				authorize(deploy, {
+					action: 'sns:SetTopicAttributes',
+					resource: `arn:aws:sns:${REGION}:${ACCOUNT}:${resource}`,
+				}).decision,
+				resource,
+			).toBe(decision)
+		}
 	})
 
 	it('keeps the host secrets from the running code, by name and by path', () => {

@@ -2,6 +2,7 @@
 // `@turystack/pipeline` import. Nothing here loads Pulumi — the programs run
 // behind the `turystack-infra` bin.
 
+export { ALERTS_WEBHOOK_PARAMETER } from './alarm-notices.js'
 export {
 	BLUEPRINT_BUILD_TIMEOUT_MINUTES,
 	BLUEPRINT_COMMIT_VARIABLE,
@@ -11,12 +12,15 @@ export {
 	API_FUNCTIONS_DIRECTORY,
 	apiFunctionsArtifact,
 } from './api-functions.js'
+export { BUDGET_WEBHOOK_PARAMETER } from './budget-report.js'
 export {
 	type AmplifyDeclaration,
 	amplify,
 	apiArchitecture,
 	apiHasFunctions,
 	apiRuntime,
+	type BudgetDeclaration,
+	budget,
 	buildStage,
 	DEFAULT_REALTIME_AUTHORIZER_ENVIRONMENT,
 	DEFAULT_REALTIME_NAMESPACES,
@@ -74,8 +78,6 @@ export {
 	type GitHubEnvironment,
 	githubEnvironments,
 	jobWorkflowRefs,
-	NOTIFY_STAGE,
-	notifyStage,
 	RELEASE_TAG_PATTERN,
 	testEnvironmentName,
 	testRoleWorkflows,
@@ -94,8 +96,8 @@ export {
 export {
 	artifactKey,
 	awsResourceName,
+	budgetWebhookParameter,
 	busName,
-	DISCORD_WEBHOOK_PARAMETER,
 	DOMAIN_CODE_PATTERN,
 	deploymentsKey,
 	deployRoleName,

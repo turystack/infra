@@ -37,9 +37,6 @@ export const RELEASE_TAG_PATTERN = 'v*'
  */
 export const APPROVAL_ENVIRONMENT = 'prd-approval'
 
-/** The stage whose Discord webhook the Nightly posts a failure to. */
-export const NOTIFY_STAGE: Stage = 'dev'
-
 /**
  * The environment of a stage's E2E jobs and Test Sweeper, `<stage>-tests`:
  * apart from the deploy jobs' `<stage>`, so the OIDC token of a job that
@@ -97,18 +94,6 @@ export function deployRoleWorkflows(
 				...workflows,
 			]
 		: workflows
-}
-
-/**
- * The stage whose Discord webhook the Nightly posts a failure to, among the
- * declared ones: `dev`, whose test environment the base branch reaches.
- * Undefined without `dev`: the Nightly then only fails, with GitHub's own
- * notice.
- */
-export function notifyStage(
-	stages: readonly Stage[] = STAGES,
-): Stage | undefined {
-	return stages.includes(NOTIFY_STAGE) ? NOTIFY_STAGE : undefined
 }
 
 /**

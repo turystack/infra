@@ -28,7 +28,6 @@ import {
 	mobilePublishCommand,
 	mobileSigningCommand,
 	mobileUploadCommand,
-	notifyCommand,
 	previousCommand,
 	recordCommand,
 	type Shell,
@@ -96,7 +95,6 @@ default. bootstrap and check are the project's; artifact and image, a commit's.
   previous                        the commit before the stage's current one
   env --keys <A,B>                catalogued values of the stage from SSM into
                                   the job's environment, secrets masked
-  notify --message <text>         post to the stage's Discord webhook
 
   artifact upload --app <name> --from <dir> --sha <sha> [--include '<globs>']
   artifact download --app <name> --to <dir> --sha <sha>
@@ -228,9 +226,6 @@ async function main(): Promise<number> {
 				type: 'string',
 			},
 			keys: {
-				type: 'string',
-			},
-			message: {
 				type: 'string',
 			},
 			out: {
@@ -550,10 +545,6 @@ async function main(): Promise<number> {
 				),
 				keys: option(values.keys, 'keys').split(',').filter(Boolean),
 			})
-
-			return 0
-		case 'notify':
-			await notifyCommand(context, stage, option(values.message, 'message'))
 
 			return 0
 		case 'mobile': {

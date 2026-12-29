@@ -82,6 +82,8 @@ export type HostOutputs = {
  */
 export function hostStack(context: {
 	account: pulumi.Output<string>
+	/** The stage's topic: every alarm of the host tells it. */
+	alarmsTopicArn: pulumi.Output<string>
 	cluster: aws.ecs.Cluster
 	declaration: InfraDeclaration
 	/** Who reaches PgBouncer: the API's and the workers' security groups. */
@@ -365,8 +367,6 @@ export function hostStack(context: {
 		opts,
 	)
 
-	// The alarms are seen in the console: none notifies anyone yet (README,
-	// "The host"). Only the status checks act, on the instance itself.
 	hostSnapshots({
 		...context,
 		permissionsBoundary,
@@ -379,6 +379,7 @@ export function hostStack(context: {
 		name,
 		opts,
 		region,
+		topicArn: context.alarmsTopicArn,
 	})
 
 	if (databaseOnHost && declaration.database) {
@@ -484,17 +485,31 @@ function hostAlarms(context: {
 		provider: aws.Provider
 	}
 	region: string
+	topicArn: pulumi.Output<string>
 }): void {
-	const { instanceId, name, opts, region } = context
+	const { instanceId, name, opts, region, topicArn } = context
 	const alarm = (
 		suffix: string,
-		args: Omit<aws.cloudwatch.MetricAlarmArgs, 'name'>,
+		args: Omit<aws.cloudwatch.MetricAlarmArgs, 'alarmActions' | 'name'>,
+		/** What CloudWatch does to the instance itself. */
+		action: 'reboot' | 'recover' | undefined = undefined,
 	) =>
 		new aws.cloudwatch.MetricAlarm(
 			name(suffix),
 			{
 				...args,
+				alarmActions: [
+					...(action
+						? [
+								`arn:aws:automate:${region}:ec2:${action}`,
+							]
+						: []),
+					topicArn,
+				],
 				name: name(suffix),
+				okActions: [
+					topicArn,
+				],
 			},
 			opts,
 		)
@@ -503,42 +518,46 @@ function hostAlarms(context: {
 	// keeping its id, addresses and volumes. Recover on 2 minutes and reboot
 	// on 3, so the two never race (EC2 user guide, "Add stop, terminate,
 	// reboot, or recover actions to an alarm").
-	alarm('host-system-status', {
-		alarmActions: [
-			`arn:aws:automate:${region}:ec2:recover`,
-		],
-		alarmDescription: 'The host failed its system status check: recovering it',
-		comparisonOperator: 'GreaterThanThreshold',
-		dimensions: {
-			InstanceId: instanceId,
+	alarm(
+		'host-system-status',
+		{
+			alarmDescription:
+				'The host failed its system status check: recovering it',
+			comparisonOperator: 'GreaterThanThreshold',
+			dimensions: {
+				InstanceId: instanceId,
+			},
+			evaluationPeriods: 2,
+			metricName: 'StatusCheckFailed_System',
+			namespace: 'AWS/EC2',
+			period: 60,
+			statistic: 'Minimum',
+			threshold: 0,
+			treatMissingData: 'missing',
 		},
-		evaluationPeriods: 2,
-		metricName: 'StatusCheckFailed_System',
-		namespace: 'AWS/EC2',
-		period: 60,
-		statistic: 'Minimum',
-		threshold: 0,
-		treatMissingData: 'missing',
-	})
+		'recover',
+	)
 	// The instance check fails with its own system (out of memory, a hung
 	// kernel), which recovery does not cover: reboot.
-	alarm('host-instance-status', {
-		alarmActions: [
-			`arn:aws:automate:${region}:ec2:reboot`,
-		],
-		alarmDescription: 'The host failed its instance status check: rebooting it',
-		comparisonOperator: 'GreaterThanThreshold',
-		dimensions: {
-			InstanceId: instanceId,
+	alarm(
+		'host-instance-status',
+		{
+			alarmDescription:
+				'The host failed its instance status check: rebooting it',
+			comparisonOperator: 'GreaterThanThreshold',
+			dimensions: {
+				InstanceId: instanceId,
+			},
+			evaluationPeriods: 3,
+			metricName: 'StatusCheckFailed_Instance',
+			namespace: 'AWS/EC2',
+			period: 60,
+			statistic: 'Minimum',
+			threshold: 0,
+			treatMissingData: 'missing',
 		},
-		evaluationPeriods: 3,
-		metricName: 'StatusCheckFailed_Instance',
-		namespace: 'AWS/EC2',
-		period: 60,
-		statistic: 'Minimum',
-		threshold: 0,
-		treatMissingData: 'missing',
-	})
+		'reboot',
+	)
 	// T4g runs unlimited: CPU above the baseline is billed past the credits.
 	alarm('host-cpu-credits', {
 		alarmDescription:
@@ -613,6 +632,7 @@ function hostAlarms(context: {
  */
 function hostDatabase(context: {
 	account: pulumi.Output<string>
+	alarmsTopicArn: pulumi.Output<string>
 	bucketName: pulumi.Output<string>
 	cluster: aws.ecs.Cluster
 	database: PostgresDeclaration
@@ -1079,6 +1099,7 @@ function hostDatabase(context: {
 		opts,
 		project,
 		stage,
+		topicArn: context.alarmsTopicArn,
 	})
 }
 
@@ -1090,8 +1111,9 @@ function databaseAlarms(context: {
 	}
 	project: string
 	stage: Stage
+	topicArn: pulumi.Output<string>
 }): void {
-	const { name, opts, project, stage } = context
+	const { name, opts, project, stage, topicArn } = context
 	const dimensions = {
 		Project: project,
 		Stage: stage,
@@ -1107,9 +1129,15 @@ function databaseAlarms(context: {
 			name(suffix),
 			{
 				...args,
+				alarmActions: [
+					topicArn,
+				],
 				dimensions,
 				name: name(suffix),
 				namespace: HOST_DATABASE_NAMESPACE,
+				okActions: [
+					topicArn,
+				],
 			},
 			opts,
 		)

@@ -84,6 +84,8 @@ export type InfraArchitectureItem = {
 export type InfraArchitectureMeta = {
 	/** The branch Main deploys from. */
 	baseBranch?: string
+	/** What the AWS account may spend in a month, in dollars. */
+	budgetUsd?: number
 	/** The Route 53 zone, when declared: every host is under it. */
 	domainZone?: string
 	project: string
@@ -408,6 +410,9 @@ export function infraArchitectureOf(declared: InfraDeclaration): {
 			],
 			...(declaration.baseBranch && {
 				baseBranch: declaration.baseBranch,
+			}),
+			...(declaration.budget && {
+				budgetUsd: declaration.budget.monthlyLimitUsd,
 			}),
 			...(zone && {
 				domainZone: zone,

@@ -199,3 +199,10 @@ export async function settle(registered: Registered[]): Promise<void> {
 export function ofType(registered: Registered[], type: string): Registered[] {
 	return registered.filter((entry) => entry.type === type)
 }
+
+/** What the program registered of a type, without the alarm notices' own. */
+export function ofApps(registered: Registered[], type: string): Registered[] {
+	return ofType(registered, type).filter(
+		({ name }) => !name.endsWith('-acme-alarms'),
+	)
+}

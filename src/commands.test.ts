@@ -31,7 +31,6 @@ import {
 	mobilePublishCommand,
 	mobileSigningCommand,
 	mobileUploadCommand,
-	notifyCommand,
 	PROVISIONING_PROFILES_DIRECTORY,
 	previousCommand,
 	recordCommand,
@@ -1218,40 +1217,6 @@ describe('the refusals', () => {
 				'prd',
 				undefined,
 			],
-		])
-	})
-
-	it('fails when Discord refuses the notice', async () => {
-		const { context } = fake({
-			'aws ssm get-parameter': 'https://discord.example/hook',
-		})
-
-		context.fetch = (async () =>
-			new Response('', {
-				status: 401,
-			})) as unknown as typeof fetch
-
-		await expect(notifyCommand(context, 'dev', 'x')).rejects.toThrow(
-			'Discord answered 401',
-		)
-	})
-})
-
-describe('notifyCommand', () => {
-	it('posts the message to the webhook the stage keeps in SSM', async () => {
-		const { commands, context, posted } = fake({
-			'aws ssm get-parameter --name /dev/acme/DISCORD_WEBHOOK_URL':
-				'https://discord.example/hook\n',
-		})
-
-		await notifyCommand(context, 'dev', 'Nightly failed: https://run')
-
-		expect(commands[0]).toContain('--with-decryption')
-		expect(posted).toEqual([
-			{
-				body: '{"content":"Nightly failed: https://run"}',
-				url: 'https://discord.example/hook',
-			},
 		])
 	})
 })

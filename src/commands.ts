@@ -100,7 +100,6 @@ import { hostPostgresDockerfile, hostPostgresImageTag } from './host-config.js'
 import {
 	amplifyGitHubAppInstallUrl,
 	artifactKey,
-	DISCORD_WEBHOOK_PARAMETER,
 	deployHostName,
 	deploymentsKey,
 	deployRoleName,
@@ -1596,53 +1595,6 @@ export async function configJsonCommand(
 	}
 
 	return text
-}
-
-/**
- * The Nightly's failure notice: posts to the Discord webhook the stage
- * keeps in SSM, with the link to the run.
- */
-export async function notifyCommand(
-	context: CommandContext,
-	stage: Stage,
-	message: string,
-): Promise<void> {
-	const webhook = (
-		await context.shell.run(
-			[
-				'aws',
-				'ssm',
-				'get-parameter',
-				'--name',
-				parameterName(
-					stage,
-					context.declaration.project,
-					DISCORD_WEBHOOK_PARAMETER,
-				),
-				'--with-decryption',
-				'--query',
-				'Parameter.Value',
-				'--output',
-				'text',
-			],
-			{
-				capture: true,
-			},
-		)
-	).trim()
-	const response = await context.fetch(webhook, {
-		body: JSON.stringify({
-			content: message,
-		}),
-		headers: {
-			'content-type': 'application/json',
-		},
-		method: 'POST',
-	})
-
-	if (!response.ok) {
-		throw new Error(`Discord answered ${response.status}`)
-	}
 }
 
 /**

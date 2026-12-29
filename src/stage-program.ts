@@ -44,6 +44,7 @@ import {
 	stageTags,
 	testEmailDomain,
 } from './names.js'
+import { alarmNotices, apiAlarm } from './notice-program.js'
 import {
 	ATTACHABLE_MANAGED_POLICIES,
 	applicationPolicy,
@@ -252,6 +253,16 @@ export function stageProgram(
 				region,
 			}),
 		)
+		const alarmsTopicArn = alarmNotices({
+			account,
+			email: declaration.email !== undefined,
+			name,
+			opts,
+			project,
+			region,
+			stage,
+			workers: declaration.workers !== undefined,
+		})
 		const written = new Map<string, Written>()
 		// Settled once every value is written: what reads `written` as a
 		// whole, later than the code that creates it, waits for it.
@@ -545,6 +556,7 @@ export function stageProgram(
 		if (usesHost && cluster && publicSubnets[0]) {
 			hostOutputs = hostStack({
 				account,
+				alarmsTopicArn,
 				bucketName: names.apply((all) => all.databaseBackupBucket),
 				cluster,
 				databaseClients: clients,
@@ -1309,6 +1321,7 @@ export function stageProgram(
 			const api = declaration.api
 			const apiUrl = apiStack({
 				account,
+				alarmsTopicArn,
 				api,
 				architecture: apiArchitecture(declaration),
 				certificate,
@@ -1580,6 +1593,7 @@ type OneOffTask = {
 
 function apiStack(context: {
 	account: pulumi.Output<string>
+	alarmsTopicArn: pulumi.Output<string>
 	api: ServiceDeclaration
 	/** The image's architecture: arm64 once any stage uses the host. */
 	architecture: 'arm64' | 'x86_64'
@@ -1920,6 +1934,14 @@ function apiStack(context: {
 		},
 		opts,
 	)
+
+	apiAlarm({
+		gateway,
+		name,
+		opts,
+		topicArn: context.alarmsTopicArn,
+	})
+
 	if (context.runtime === 'serverless') {
 		apiFunctionsStack({
 			environment: pulumi.all({

@@ -117,7 +117,6 @@ on developer machines only. Everything else then knows only those stages:
 - the preview role, and the pull request's Infra Preview, exist only with
   `dev`: it reads the `dev` stack, and no pull request reads another stage's
   state;
-- `turystack-infra notify` reads the webhook of `dev` (`notifyStage`);
 - `--stage` takes only a declared stage, `infraProblems` checks `PerStage`
   values only on them, and the architecture document lists only them.
 
@@ -691,10 +690,8 @@ document it rests on:
   recover (2 minutes) and `StatusCheckFailed_Instance` → reboot (3
   minutes), as the
   [EC2 guide](https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/UsingAlarmActions.html)
-  pairs them. The alarms and the metrics are seen in the CloudWatch
-  console; only those two act, on the instance.
-  **Alarm notification: not implemented yet** — no alarm notifies anyone
-  (no topic, no e-mail, no Discord).
+  pairs them. Those two act on the instance; every alarm tells
+  [`#alerts`](#alarms-on-discord).
 - **Updates.** AL2023 applies nothing by itself
   ([AL2023 guide](https://docs.aws.amazon.com/linux/al2023/ug/deterministic-upgrades.html)).
   A timer in the maintenance window installs the security advisories of the
@@ -709,9 +706,8 @@ document it rests on:
   (`hostSnapshotsPolicy`); a third role pulls the Postgres image and reads
   its two secrets. All carry the stage's boundary, which then holds these
   grants (`permissionsBoundaryPolicy({ host })`); the deploy role may pass
-  each only to its service, and manage the instance profile, the
-  `<stage>-<project>-*` alarms — grants in their own
-  managed policy, `<stage>-<project>-deploy-host` (`deployHostPolicy`), which
+  each only to its service, and manage the instance profile — grants in
+  their own managed policy, `<stage>-<project>-deploy-host` (`deployHostPolicy`), which
   `bootstrap` attaches: the inline grants would pass IAM's 10,240
   characters. Neither the API's task role nor its execution role reads the
   host's secrets in SSM (`<stage>/<project>/host/*`, `NoHostSecrets`); the
@@ -1237,6 +1233,84 @@ browser):
    encrypted copy in the Pulumi state is useless once revoked. `bootstrap`
    asks for the token again only while an app is still to be created.
 
+## Alarms on Discord
+
+Every stage has one topic, `<stage>-<project>-alarms`, and one Lambda of the
+same name that posts each alarm to `#alerts`, when it opens and when it is
+back to normal: the resource, the value, the limit, since when, and the link
+to CloudWatch. The address is a SecureString a person puts, once per stage;
+without it the Lambda says so in its log and nothing fails:
+
+```bash
+aws ssm put-parameter --type SecureString \
+  --name /prd/acme/DISCORD_WEBHOOK_ALERTS --value "<the channel's webhook>"
+```
+
+| Alarm | Opens when | With |
+|---|---|---|
+| `workers-dead-letters` | a message waits in any dead-letter queue; the notice names the queues | `workers()` |
+| `workers-function-errors` | any Lambda of the stage failed in 5 minutes; the notice names the functions | `workers()` |
+| `api-errors` | the API answered 5xx five times or more in 5 minutes, at the gateway | `service()` |
+| `email-bounces` | 4% of the mail bounces (AWS reviews the account at 5%) | `email()` |
+| `email-complaints` | 0.08% of the mail is marked as spam (AWS reviews at 0.1%) | `email()` |
+| `host-*` | the status checks, CPU credits, memory and both disks | `network({ host })` |
+| `database-*` | the backup, the restore test, the stanza and the WAL archive | Postgres on the host |
+
+**The workers are watched by two alarms, not two per handler.** Every 5
+minutes the Lambda counts the messages of every `-dlq` queue and the errors of
+every function of the stage, and publishes both as metrics
+(`Turystack/Workers`). An alarm per queue and per function would cost
+US$ 0.20 a month a handler. When the watch itself stops, `#alerts` says
+`No data`. It never reads a message.
+
+The SES rates are the account's in the region, as AWS judges them: two stages
+that send mail tell the same alarm twice.
+
+The deploy role gets the grants from `bootstrap`: run it before the first
+`up` of this version.
+
+## Budget
+
+What the AWS account may spend in a month, told in `#budget`. Optional, and
+the account's, not a stage's — `bootstrap` creates it:
+
+```ts
+import { budget, defineInfra } from '@turystack/infra'
+
+export default defineInfra({
+  // …
+  budget: budget({
+    monthlyLimitUsd: 80,
+    dailyReport: { hour: 9, timeZone: 'America/Sao_Paulo', topServices: 8 },
+    alertAtPercent: [50, 80, 100],
+    anomaly: { percentAboveAverage: 50, minimumUsd: 2 },
+  }),
+})
+```
+
+Only `monthlyLimitUsd` is required: the report is at 9:00 UTC with 8 services
+and the warnings at 50, 80 and 100% by default; without `anomaly` no service
+is singled out. The address is `/<project>/DISCORD_WEBHOOK_BUDGET`, a
+SecureString like the one above.
+
+- **Once a day**, a Lambda reads Cost Explorer and posts the last closed day,
+  the month to date, the projection, the limit and the situation — `On track`,
+  `At risk` (the projection passes the limit) or `Over limit` (the month
+  already did) — then each service, and `Other` with the rest.
+- **The moment it happens**, AWS Budgets warns that a percentage of the limit
+  was spent, whatever the report does. A budget with no action costs nothing.
+- **The last closed day is the one before yesterday, in UTC**: AWS refreshes a
+  day for up to 24 hours after it ends. The message names it.
+- **The projection** is the month to date plus the average of the last seven
+  closed days for each day left. A charge that comes once — a tax, a fee, a
+  domain — is in the month and not in the average.
+- **With several projects in the account**, the total is the account's and one
+  line is the project's, by its `turystack:project` tag. AWS only knows it
+  once a person activates the tag: Billing → Cost allocation tags. It takes up
+  to 24 hours, and does not reach the days before.
+- **Cost Explorer charges US$ 0.01 a page**: two reads a day, each usually one
+  page, about US$ 0.60 a month.
+
 ## Commands
 
 ```bash
@@ -1256,7 +1330,6 @@ turystack-infra deploy-realtime --stage dev --sha <sha>   # the realtime authori
 turystack-infra record --stage dev --sha <sha> [--rollback]
 turystack-infra previous --stage prd
 turystack-infra env --stage dev --keys API_URL,TEST_API_KEY
-turystack-infra notify --stage dev --message "…"   # Discord, webhook from SSM
 turystack-infra artifact upload|download --app <name> --sha <sha> …
 turystack-infra image --sha <sha>                  # the API's image, built once
 turystack-infra mobile signing --stage dev --app <name> --platform ios|android
@@ -1275,9 +1348,11 @@ loads no Pulumi; only the bin does.
 Proven offline only: Pulumi runtime mocks, the policies as data, the AWS
 CLI calls as argument lists. No stack has been deployed, no command has
 reached AWS. To prove on a real account: the VPC Link V2 in an account with
-load balancers blocked, the deploy roles' tag-scoped permissions, and
-`DISCORD_WEBHOOK_URL`, which is not yet in the catalogue of
-`@turystack/nestjs-config/env`.
+load balancers blocked, and the deploy roles' tag-scoped permissions.
+
+The alarms on Discord and the budget: the code of both Lambdas ran whole in
+the tests, on AWS clients that answer from memory. No alarm, no report and no
+AWS Budgets warning has reached a real channel yet.
 
 The API as functions: that a deploy role with these policies may create
 them, their integrations and schedules, and the time a deploy of fifty

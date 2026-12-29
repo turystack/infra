@@ -7,7 +7,6 @@ import {
 	githubEnvironments,
 	githubRulesets,
 	jobWorkflowRefs,
-	notifyStage,
 	testEnvironmentName,
 	testRoleWorkflows,
 } from './github.js'
@@ -82,12 +81,6 @@ describe('the environments', () => {
 			'dev',
 			'dev-tests',
 		])
-		expect(notifyStage()).toBe('dev')
-		expect(
-			notifyStage([
-				'prd',
-			]),
-		).toBeUndefined()
 	})
 
 	it('names every workflow at the ref it runs on', () => {

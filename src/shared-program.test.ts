@@ -8,7 +8,7 @@ import {
 	settle,
 } from './__fixtures__/mocks.js'
 import { blueprintBuildSpec } from './amplify.js'
-import { email, type InfraDeclaration, workers } from './declaration.js'
+import { budget, email, type InfraDeclaration, workers } from './declaration.js'
 import {
 	deployGuardrailsArn,
 	deployGuardrailsPolicy,
@@ -215,7 +215,60 @@ describe('sharedProgram', () => {
 		).not.toContain('dev-acme-permissions-boundary')
 	})
 
-	it("gives each test role the stage's suite parameters by name, and dev's the Discord webhook too", async () => {
+	it('creates the account’s budget only when it is declared: one report a day, and AWS’s own warnings', async () => {
+		const { registered } = await bootstrap({
+			...ACME,
+			budget: budget({
+				dailyReport: {
+					hour: 7,
+					timeZone: 'America/Sao_Paulo',
+				},
+				monthlyLimitUsd: 80,
+			}),
+		})
+		const [created] = ofType(registered, 'aws:budgets/budget:Budget')
+		const topic =
+			'arn:aws:mock:us-east-1:123456789012:aws:sns/topic:Topic/acme-budget'
+
+		expect(created?.inputs).toMatchObject({
+			limitAmount: '80',
+			limitUnit: 'USD',
+			name: 'acme-budget',
+			timeUnit: 'MONTHLY',
+		})
+		expect(created?.inputs.notifications).toMatchObject(
+			[
+				50,
+				80,
+				100,
+			].map((threshold) => ({
+				notificationType: 'ACTUAL',
+				subscriberSnsTopicArns: [
+					topic,
+				],
+				threshold,
+			})),
+		)
+		expect(
+			ofType(registered, 'aws:scheduler/schedule:Schedule')[0]?.inputs,
+		).toMatchObject({
+			scheduleExpression: 'cron(0 7 * * ? *)',
+			scheduleExpressionTimezone: 'America/Sao_Paulo',
+		})
+		expect(
+			ofType(registered, 'aws:lambda/function:Function')[0]?.inputs.environment,
+		).toEqual({
+			variables: {
+				PARAMETER: '/acme/DISCORD_WEBHOOK_BUDGET',
+			},
+		})
+
+		const without = await bootstrap()
+
+		expect(ofType(without.registered, 'aws:budgets/budget:Budget')).toEqual([])
+	})
+
+	it("gives each test role the stage's suite parameters by name", async () => {
 		const { registered } = await bootstrap({
 			...ACME,
 			workers: workers({
@@ -253,7 +306,6 @@ describe('sharedProgram', () => {
 			'BACKOFFICE_ORIGIN',
 			'CONSOLE_ORIGIN',
 			'CUSTOMER_ORIGIN',
-			'DISCORD_WEBHOOK_URL',
 			'TEST_API_KEY',
 		])
 		expect(parameters('prd')).toEqual([

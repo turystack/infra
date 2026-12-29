@@ -19,12 +19,10 @@ import {
 import {
 	DEFAULT_BASE_BRANCH,
 	deployRoleWorkflows,
-	notifyStage,
 	testEnvironmentName,
 	testRoleWorkflows,
 } from './github.js'
 import {
-	DISCORD_WEBHOOK_PARAMETER,
 	deployGuardrailsName,
 	deployHostName,
 	deployPublishName,
@@ -52,6 +50,7 @@ import {
 	testInboxRuleSetName,
 	testRoleName,
 } from './names.js'
+import { budgetStack } from './notice-program.js'
 import {
 	artifactsBucketPolicy,
 	deployGuardrailsPolicy,
@@ -674,14 +673,7 @@ export function sharedProgram(
 						JSON.stringify(
 							testRolePolicy({
 								account: id,
-								parameterKeys: [
-									...e2eParameterKeys(declaration),
-									...(stage === notifyStage(stages)
-										? [
-												DISCORD_WEBHOOK_PARAMETER,
-											]
-										: []),
-								],
+								parameterKeys: e2eParameterKeys(declaration),
 								project,
 								region,
 								stage,
@@ -694,6 +686,16 @@ export function sharedProgram(
 				opts,
 			)
 			testRoles[stage] = testRole.arn
+		}
+
+		if (declaration.budget) {
+			budgetStack({
+				account,
+				budget: declaration.budget,
+				opts,
+				project,
+				region,
+			})
 		}
 
 		// A pull request's Infra Preview reads the `dev` stack: without `dev`

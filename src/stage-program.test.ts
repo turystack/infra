@@ -4,6 +4,7 @@ import { describe, expect, it } from 'vitest'
 import { ACME, ACME_HOST } from './__fixtures__/declaration.js'
 import {
 	mockPulumi,
+	ofApps,
 	ofType,
 	type Registered,
 	resolvedValue,
@@ -1108,7 +1109,7 @@ describe('stageProgram with realtime', {
 				],
 			})
 		}
-		expect(ofType(registered, 'aws:lambda/permission:Permission')).toEqual([
+		expect(ofApps(registered, 'aws:lambda/permission:Permission')).toEqual([
 			expect.objectContaining({
 				inputs: expect.objectContaining({
 					action: 'lambda:InvokeFunction',
@@ -1122,7 +1123,7 @@ describe('stageProgram with realtime', {
 
 	it("runs the authorizer as the workers' role in their network, refusing everyone until deploy-realtime", async () => {
 		const { outputs, registered } = await deploy('prd', ACME_REALTIME)
-		const [authorizer] = ofType(registered, 'aws:lambda/function:Function')
+		const [authorizer] = ofApps(registered, 'aws:lambda/function:Function')
 
 		expect(authorizer?.inputs).toMatchObject({
 			architectures: [
@@ -1162,7 +1163,7 @@ describe('stageProgram with realtime', {
 
 	it('hands the authorizer only the keys it declares, from what the stage writes or SSM, encrypted in the state', async () => {
 		const { registered } = await deploy('dev', ACME_REALTIME)
-		const [authorizer] = ofType(registered, 'aws:lambda/function:Function')
+		const [authorizer] = ofApps(registered, 'aws:lambda/function:Function')
 		const environment = authorizer?.inputs.environment as {
 			[PULUMI_SECRET_SIGNATURE]: string
 			value: {
@@ -1193,7 +1194,7 @@ describe('stageProgram with realtime', {
 				},
 			}),
 		})
-		const [authorizer] = ofType(registered, 'aws:lambda/function:Function')
+		const [authorizer] = ofApps(registered, 'aws:lambda/function:Function')
 
 		expect(authorizer?.inputs.environment).toMatchObject({
 			value: {
@@ -1301,7 +1302,7 @@ describe('stageProgram with realtime', {
 			'rooms',
 		])
 		expect(
-			ofType(registered, 'aws:lambda/function:Function')[0]?.inputs.handler,
+			ofApps(registered, 'aws:lambda/function:Function')[0]?.inputs.handler,
 		).toBe('authorizer.handler')
 		expect(
 			ofType(registered, 'aws:appsync/api:Api')[0]?.inputs.eventConfig,
@@ -1530,6 +1531,123 @@ function plain(value: unknown): unknown {
 			).value
 		: value
 }
+
+describe('stageProgram and #alerts', {
+	timeout: PULUMI_PROGRAM_TIMEOUT_MILLISECONDS,
+}, () => {
+	const alarmsOf = (registered: Registered[]) =>
+		new Map(
+			ofType(registered, 'aws:cloudwatch/metricAlarm:MetricAlarm').map(
+				({ inputs }) => [
+					inputs.name,
+					inputs,
+				],
+			),
+		)
+
+	it('watches the workers with two alarms and one schedule, however many queues there are', async () => {
+		const { registered } = await deploy('prd', {
+			...ACME,
+			workers: workers({
+				app: 'workers',
+			}),
+		})
+		const alarms = alarmsOf(registered)
+
+		for (const [name, metricName] of [
+			[
+				'prd-acme-workers-dead-letters',
+				'DeadLetters',
+			],
+			[
+				'prd-acme-workers-function-errors',
+				'FunctionErrors',
+			],
+		]) {
+			expect(alarms.get(name)).toMatchObject({
+				dimensions: {
+					Project: 'acme',
+					Stage: 'prd',
+				},
+				metricName,
+				namespace: 'Turystack/Workers',
+				threshold: 1,
+			})
+			// The watch itself down is told too.
+			expect(alarms.get(name)?.insufficientDataActions).toHaveLength(1)
+		}
+
+		expect(
+			ofType(registered, 'aws:scheduler/schedule:Schedule')[0]?.inputs,
+		).toMatchObject({
+			name: 'prd-acme-alarms',
+			scheduleExpression: 'rate(5 minutes)',
+		})
+
+		const without = await deploy('prd', {
+			...ACME,
+			workers: undefined,
+		})
+
+		expect(
+			alarmsOf(without.registered).has('prd-acme-workers-dead-letters'),
+		).toBe(false)
+		expect(
+			ofType(without.registered, 'aws:scheduler/schedule:Schedule'),
+		).toEqual([])
+	})
+
+	it('alarms on the API’s 5xx at the gateway, and on SES below what AWS reviews', async () => {
+		const { registered } = await deploy('prd', {
+			...ACME,
+			email: email({
+				identity: 'acme.com',
+			}),
+		})
+		const alarms = alarmsOf(registered)
+
+		expect(alarms.get('prd-acme-api-errors')).toMatchObject({
+			metricName: '5xx',
+			namespace: 'AWS/ApiGateway',
+			threshold: 5,
+			treatMissingData: 'notBreaching',
+		})
+		expect(alarms.get('prd-acme-email-bounces')?.threshold).toBeLessThan(0.05)
+		expect(alarms.get('prd-acme-email-complaints')?.threshold).toBeLessThan(
+			0.001,
+		)
+	})
+
+	it('reads the address by its name in SSM, under the boundary, and only CloudWatch publishes', async () => {
+		const { registered } = await deploy('prd')
+		const lambda = ofType(registered, 'aws:lambda/function:Function').find(
+			({ name }) => name === 'prd-acme-alarms',
+		)
+		const [topicPolicy] = ofType(registered, 'aws:sns/topicPolicy:TopicPolicy')
+
+		expect(lambda?.inputs.environment).toEqual({
+			variables: {
+				PARAMETER: '/prd/acme/DISCORD_WEBHOOK_ALERTS',
+				PROJECT: 'acme',
+				STAGE: 'prd',
+			},
+		})
+		expect(
+			ofType(registered, 'aws:iam/role:Role').find(
+				({ name }) => name === 'prd-acme-alarms',
+			)?.inputs.permissionsBoundary,
+		).toBe(
+			permissionsBoundaryArn({
+				account: '123456789012',
+				project: 'acme',
+				stage: 'prd',
+			}),
+		)
+		expect(String(topicPolicy?.inputs.policy)).toContain(
+			'"Service":"cloudwatch.amazonaws.com"',
+		)
+	})
+})
 
 describe('stageProgram on the host', {
 	timeout: PULUMI_PROGRAM_TIMEOUT_MILLISECONDS,
@@ -1874,6 +1992,7 @@ describe('stageProgram on the host', {
 				.map((entry) => entry.inputs.name)
 				.sort(),
 		).toEqual([
+			'prd-acme-api-errors',
 			'prd-acme-database-archive',
 			'prd-acme-database-backup',
 			'prd-acme-database-restore-test',
@@ -2006,24 +2125,19 @@ describe('stageProgram on the host', {
 		)
 	})
 
-	it('notifies nobody yet: no topic, and only the status checks act, on the instance', async () => {
+	it('tells the stage’s topic of every alarm and of its end, and still acts on the instance', async () => {
 		const { registered } = await deploy('prd', ACME_HOST)
+		const topic =
+			'arn:aws:mock:us-east-1:123456789012:aws:sns/topic:Topic/prd-acme-alarms'
 
-		expect(ofType(registered, 'aws:sns/topic:Topic')).toEqual([])
-
-		for (const alarm of ofType(
+		for (const { inputs } of ofType(
 			registered,
 			'aws:cloudwatch/metricAlarm:MetricAlarm',
 		)) {
-			const actions = [
-				...((alarm.inputs.alarmActions as string[] | undefined) ?? []),
-				...((alarm.inputs.okActions as string[] | undefined) ?? []),
-			]
-
-			expect(
-				actions.every((action) => action.startsWith('arn:aws:automate:')),
-				alarm.name,
-			).toBe(true)
+			expect(inputs.alarmActions, String(inputs.name)).toContain(topic)
+			expect(inputs.okActions, String(inputs.name)).toEqual([
+				topic,
+			])
 		}
 	})
 

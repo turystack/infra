@@ -4,8 +4,11 @@ import {
 	type Stage,
 } from '@turystack/nestjs-config/env'
 
+import { ALERTS_WEBHOOK_PARAMETER } from './alarm-notices.js'
 import { jobWorkflowRefs, type WorkflowId } from './github.js'
 import {
+	budgetName,
+	budgetWebhookParameter,
 	deployGuardrailsName,
 	deployHostName,
 	deployPublishName,
@@ -17,6 +20,7 @@ import {
 	mobileSigningSecretName,
 	mobileStoreParameterPrefix,
 	PROJECT_TAG,
+	parameterName,
 	parameterPrefix,
 	permissionsBoundaryName,
 	previewRoleName,
@@ -126,7 +130,8 @@ export const BLUEPRINT_JOB_ACTIONS = [
 /**
  * Every action that sets or removes a tag in the services a stage's role
  * reaches. A stage owns what carries its `turystack:stage` tag, so these are
- * the actions that could move a resource from one stage to another. Each
+ * the actions that could move a resource from one stage to another. SNS is
+ * not here: a deploy role reaches its stage's one topic, by its whole name. Each
  * service is spelled out: IAM documents no wildcard for the service prefix.
  */
 export const TAGGING_ACTIONS = [
@@ -489,6 +494,9 @@ export const PUBLISH_STATEMENTS = [
 	'MobileArtifacts',
 	'MobileSigningRead',
 	'MobileStoreCredentialsRead',
+	'StageAlarmFunction',
+	'StageAlarms',
+	'StageAlarmTopic',
 	'StageEmail',
 	'StageRecords',
 	'TestInboxBootstrapOwned',
@@ -515,8 +523,8 @@ export function deployPublishArn(context: {
 
 /**
  * The managed policy attached to a stage's deploy role when the stage has a
- * host: the host's grants (instance profile, passing its roles, its alarms
- * and topic, the AMI parameter) and its denies (the backup bucket). Apart
+ * host: the host's grants (instance profile, passing its roles, the AMI
+ * parameter) and its denies (the backup bucket). Apart
  * from the inline grants and the guardrails for IAM's size caps.
  */
 export function deployHostPolicy(context: PolicyContext): PolicyDocument {
@@ -763,9 +771,54 @@ function deployStatements(context: PolicyContext): PolicyStatement[] {
 							roleArn(runtime.apiTask),
 						]
 					: []),
+				roleArn(runtime.alarms),
 				roleArn(runtime.workers),
 			],
 			Sid: 'StagePassRoleToFunctions',
+		},
+		{
+			Action: [
+				'cloudwatch:DeleteAlarms',
+				'cloudwatch:DescribeAlarms',
+				'cloudwatch:ListTagsForResource',
+				'cloudwatch:PutMetricAlarm',
+				'cloudwatch:TagResource',
+				'cloudwatch:UntagResource',
+			],
+			Effect: 'Allow',
+			Resource: arn(context, 'cloudwatch', `alarm:${prefix}*`),
+			Sid: 'StageAlarms',
+		},
+		{
+			// The topic the alarms publish to, and its one subscription (whose
+			// ARN is the topic's and an id).
+			Action: [
+				'sns:CreateTopic',
+				'sns:DeleteTopic',
+				'sns:GetSubscriptionAttributes',
+				'sns:GetTopicAttributes',
+				'sns:ListTagsForResource',
+				'sns:SetSubscriptionAttributes',
+				'sns:SetTopicAttributes',
+				'sns:Subscribe',
+				'sns:TagResource',
+				'sns:Unsubscribe',
+				'sns:UntagResource',
+			],
+			Effect: 'Allow',
+			Resource: [
+				arn(context, 'sns', runtime.alarms),
+				arn(context, 'sns', `${runtime.alarms}:*`),
+			],
+			Sid: 'StageAlarmTopic',
+		},
+		{
+			Action: [
+				'lambda:*',
+			],
+			Effect: 'Allow',
+			Resource: arn(context, 'lambda', `function:${runtime.alarms}`),
+			Sid: 'StageAlarmFunction',
 		},
 		{
 			Action: [
@@ -1085,6 +1138,7 @@ function deployStatements(context: PolicyContext): PolicyStatement[] {
 							roleArn(runtime.hostSnapshots),
 						]
 					: []),
+				roleArn(runtime.alarms),
 				roleArn(runtime.workers),
 			],
 			Sid: 'PassOnlyRuntimeRoles',
@@ -1512,8 +1566,10 @@ export function permissionsBoundaryPolicy(context: {
 			},
 			{
 				// Actions that take no resource narrower than `*`: the registry's
-				// token, a function's network interfaces, the table's streams.
+				// token, a function's network interfaces, the table's streams, the
+				// watch over the queues and the functions' errors.
 				Action: [
+					'cloudwatch:GetMetricData',
 					'dynamodb:ListStreams',
 					...(context.dynamodbMigration
 						? [
@@ -1527,6 +1583,7 @@ export function permissionsBoundaryPolicy(context: {
 					'ec2:DescribeSubnets',
 					'ec2:UnassignPrivateIpAddresses',
 					'ecr:GetAuthorizationToken',
+					'sqs:ListQueues',
 				],
 				Effect: 'Allow',
 				Resource: '*',
@@ -2345,6 +2402,171 @@ export function testInboxIndexerPolicy(context: {
 	}
 }
 
+/** Reads one SecureString by its name, and writes one function's log. */
+function noticeStatements(
+	context: {
+		account: string
+		region: string
+	},
+	parameter: string,
+	functionName: string,
+): PolicyStatement[] {
+	return [
+		{
+			Action: [
+				'ssm:GetParameter',
+			],
+			Effect: 'Allow',
+			Resource: arn(context, 'ssm', `parameter${parameter}`),
+			Sid: 'WebhookAddress',
+		},
+		{
+			Action: [
+				'kms:Decrypt',
+			],
+			Condition: {
+				StringEquals: {
+					'kms:ViaService': `ssm.${context.region}.amazonaws.com`,
+				},
+			},
+			Effect: 'Allow',
+			Resource: arn(context, 'kms', 'key/*'),
+			Sid: 'SecureParameters',
+		},
+		{
+			Action: [
+				'logs:CreateLogStream',
+				'logs:PutLogEvents',
+			],
+			Effect: 'Allow',
+			Resource: arn(context, 'logs', `log-group:/aws/lambda/${functionName}:*`),
+			Sid: 'Logs',
+		},
+		{
+			// Its own schedule calls it with this very role.
+			Action: [
+				'lambda:InvokeFunction',
+			],
+			Effect: 'Allow',
+			Resource: arn(context, 'lambda', `function:${functionName}`),
+			Sid: 'Schedule',
+		},
+	]
+}
+
+/**
+ * What the stage's alarm notices run as: the address of `#alerts`, their
+ * log and, with workers, how many messages each dead-letter queue holds and
+ * how many errors each function had. No message is ever read.
+ */
+export function alarmNoticesPolicy(context: {
+	account: string
+	project: string
+	region: string
+	stage: Stage
+	workers: boolean
+}): PolicyDocument {
+	const { project, stage } = context
+
+	return {
+		Statement: [
+			...noticeStatements(
+				context,
+				parameterName(stage, project, ALERTS_WEBHOOK_PARAMETER),
+				runtimeRoleNames(stage, project).alarms,
+			),
+			...(context.workers
+				? [
+						{
+							Action: [
+								'cloudwatch:GetMetricData',
+								'sqs:ListQueues',
+							],
+							Effect: 'Allow' as const,
+							Resource: '*',
+							Sid: 'WorkersCounts',
+						},
+						{
+							Action: [
+								'sqs:GetQueueAttributes',
+							],
+							Effect: 'Allow' as const,
+							Resource: arn(
+								context,
+								'sqs',
+								`${resourceName(stage, project, '')}*`,
+							),
+							Sid: 'DeadLetterCounts',
+						},
+					]
+				: []),
+		],
+		Version: '2012-10-17',
+	}
+}
+
+/** What the account's budget report runs as: the address of `#budget`, its log and the costs. */
+export function budgetPolicy(context: {
+	account: string
+	project: string
+	region: string
+}): PolicyDocument {
+	return {
+		Statement: [
+			...noticeStatements(
+				context,
+				budgetWebhookParameter(context.project),
+				budgetName(context.project),
+			),
+			{
+				Action: [
+					'ce:GetCostAndUsage',
+				],
+				Effect: 'Allow',
+				Resource: '*',
+				Sid: 'Costs',
+			},
+		],
+		Version: '2012-10-17',
+	}
+}
+
+/** Who may publish to a notice topic: one AWS service, for this account alone. */
+export function noticeTopicPolicy(context: {
+	account: string
+	from: 'budgets' | 'cloudwatch'
+	region: string
+	topic: string
+}) {
+	const { account, from, region } = context
+
+	return {
+		Statement: [
+			{
+				Action: 'sns:Publish',
+				Condition: {
+					ArnLike: {
+						'aws:SourceArn':
+							from === 'budgets'
+								? `arn:aws:budgets::${account}:*`
+								: arn(context, 'cloudwatch', 'alarm:*'),
+					},
+					StringEquals: {
+						'aws:SourceAccount': account,
+					},
+				},
+				Effect: 'Allow',
+				Principal: {
+					Service: `${from}.amazonaws.com`,
+				},
+				Resource: `arn:aws:sns:${region}:${account}:${context.topic}`,
+				Sid: 'Notices',
+			},
+		],
+		Version: '2012-10-17',
+	}
+}
+
 /**
  * The services the one workers role trusts: Lambda runs every function as
  * it, and EventBridge Scheduler invokes the scheduled ones with it — one
@@ -2410,7 +2632,7 @@ export const HOST_METRIC_NAMESPACES = [
 /**
  * What the deploy role of a stage with a host adds: the instance profile
  * (by name), passing the host's roles to the services that use them, the
- * host's alarms (by name), the AMI's public parameter, and the service-linked
+ * AMI's public parameter, and the service-linked
  * role CloudWatch's EC2 alarm actions (recover, reboot) run as. The
  * instance, its network interface, volume and Elastic IP, and the snapshot
  * policy are tag-scoped (`ec2`, `dlm` in {@link TAG_SCOPED_SERVICES}).
@@ -2474,19 +2696,6 @@ function hostDeployStatements(context: PolicyContext): PolicyStatement[] {
 			Effect: 'Allow',
 			Resource: role(runtime.hostSnapshots),
 			Sid: 'HostPassRoleToSnapshots',
-		},
-		{
-			Action: [
-				'cloudwatch:DeleteAlarms',
-				'cloudwatch:DescribeAlarms',
-				'cloudwatch:ListTagsForResource',
-				'cloudwatch:PutMetricAlarm',
-				'cloudwatch:TagResource',
-				'cloudwatch:UntagResource',
-			],
-			Effect: 'Allow',
-			Resource: arn(context, 'cloudwatch', `alarm:${prefix}*`),
-			Sid: 'HostAlarms',
 		},
 		{
 			// The backup bucket matches StageBuckets' `s3:*` too: the deploy

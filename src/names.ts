@@ -9,6 +9,8 @@ import {
 	type StageName,
 } from '@turystack/nestjs-config/env'
 
+import { BUDGET_WEBHOOK_PARAMETER } from './budget-report.js'
+
 /**
  * The longest project name: the project is the second segment of every
  * resource name, and with a 12-character stage, a 3-letter domain code and a
@@ -457,6 +459,8 @@ export const TEST_INBOX_RETENTION_DAYS = 7
  */
 export function runtimeRoleNames(stage: Stage, project: string) {
 	return {
+		/** What the stage's alarm notices, and the watch over the workers, run as. */
+		alarms: resourceName(stage, project, 'alarms'),
 		apiExecution: resourceName(stage, project, 'api-execution'),
 		apiTask: resourceName(stage, project, 'api-task'),
 		/** The host's instance profile role: ECS agent, SSM, CloudWatch, backups. */
@@ -722,12 +726,18 @@ export function mobileSigningSecretName(
 /** Days a `dev` mobile build is kept. */
 export const MOBILE_DEVELOPMENT_RETENTION_DAYS = 30
 
+/** The account's budget, its topic, its Lambda and its schedule: once per project. */
+export function budgetName(project: string): string {
+	return `${project}-budget`
+}
+
 /**
- * The SSM key of the Discord webhook the Nightly posts to when a job fails:
- * `/<stage>/<project>/DISCORD_WEBHOOK_URL`, put there by a person. Not yet
- * in the catalogue of `@turystack/nestjs-config/env` — see the README.
+ * Where a person puts the address of `#budget`: outside every stage's
+ * prefix, since the budget is the account's.
  */
-export const DISCORD_WEBHOOK_PARAMETER = 'DISCORD_WEBHOOK_URL'
+export function budgetWebhookParameter(project: string): string {
+	return `/${project}/${BUDGET_WEBHOOK_PARAMETER}`
+}
 
 /**
  * Where a person puts, once, the GitHub personal access token `bootstrap`

@@ -177,7 +177,7 @@ describe('deployPolicy', () => {
 					for (const resource of resources(statement)) {
 						expect(resource, `${statement.Sid} › ${action}`).toMatch(
 							new RegExp(
-								`role/(${stage}-acme-(\\*|api-execution|api-task|workers-role)|aws-service-role/\\*)$`,
+								`role/(${stage}-acme-(\\*|alarms|api-execution|api-task|workers-role)|aws-service-role/\\*)$`,
 							),
 						)
 					}

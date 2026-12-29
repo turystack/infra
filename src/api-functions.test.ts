@@ -6,6 +6,7 @@ import { describe, expect, it } from 'vitest'
 import { ACME, ACME_FUNCTIONS, ACME_HOST } from './__fixtures__/declaration.js'
 import {
 	mockPulumi,
+	ofApps,
 	ofType,
 	type Registered,
 	resolvedValue,
@@ -186,7 +187,7 @@ describe('an API as functions: the stage', {
 		])
 
 		expect(
-			ofType(registered, LAMBDA).map(({ inputs }) => ({
+			ofApps(registered, LAMBDA).map(({ inputs }) => ({
 				handler: inputs.handler,
 				memory: inputs.memorySize,
 				name: inputs.name,
@@ -260,7 +261,7 @@ describe('an API as functions: the stage', {
 			EVENT,
 			SHARED,
 		])
-		const schedules = ofType(registered, 'aws:scheduler/schedule:Schedule')
+		const schedules = ofApps(registered, 'aws:scheduler/schedule:Schedule')
 
 		expect(schedules.map(({ inputs }) => inputs.name)).toEqual([
 			'dev-acme-api-console-event-sch',
@@ -281,7 +282,7 @@ describe('an API as functions: the stage', {
 		const { registered } = await deploy([
 			SHARED,
 		])
-		const [lambda] = ofType(registered, LAMBDA)
+		const [lambda] = ofApps(registered, LAMBDA)
 		const environment = JSON.stringify(lambda?.inputs.environment)
 
 		// Lambda names the region itself, and refuses a function that does.
@@ -380,12 +381,12 @@ describe('an API as functions: the stage', {
 		const { registered } = await deploy([
 			SHARED,
 		])
-		const [alias] = ofType(registered, 'aws:lambda/alias:Alias')
-		const [permission] = ofType(registered, 'aws:lambda/permission:Permission')
+		const [alias] = ofApps(registered, 'aws:lambda/alias:Alias')
+		const [permission] = ofApps(registered, 'aws:lambda/permission:Permission')
 
 		expect(alias?.inputs.name).toBe('live')
 		expect(permission?.inputs.qualifier).toBe('live')
-		expect(ofType(registered, LAMBDA)[0]?.inputs.publish).toBe(true)
+		expect(ofApps(registered, LAMBDA)[0]?.inputs.publish).toBe(true)
 	})
 
 	it('shares with the containers what a change of runtime cannot replace', async () => {
