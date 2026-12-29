@@ -13,23 +13,18 @@ import {
 import { configureGitHubRepository } from './github-settings.js'
 
 describe('the environments', () => {
-	it('limits each environment to the refs of the workflows its role trusts, and only the approval has reviewers', () => {
+	it('limits each environment to the base branch, where every workflow a role trusts runs', () => {
 		expect(
 			githubEnvironments('main').map(
-				(environment) =>
-					`${environment.name}: ${[
-						...environment.branches.map((name) => `branch ${name}`),
-						...environment.tags.map((name) => `tag ${name}`),
-					].join(', ')}${environment.reviewers ? ' · reviewers' : ''}`,
+				(environment) => `${environment.name}: ${environment.branch}`,
 			),
 		).toEqual([
-			'dev: branch main',
-			'dev-tests: branch main',
-			'stg: branch main, tag v*',
-			'stg-tests: branch main, tag v*',
-			'prd: branch main, tag v*',
-			'prd-tests: branch main, tag v*',
-			'prd-approval: tag v* · reviewers',
+			'dev: main',
+			'dev-tests: main',
+			'stg: main',
+			'stg-tests: main',
+			'prd: main',
+			'prd-tests: main',
 		])
 	})
 
@@ -37,17 +32,10 @@ describe('the environments', () => {
 		expect(
 			githubEnvironments('main', [
 				'prd',
-			]).map(
-				(environment) =>
-					`${environment.name}: ${[
-						...environment.branches.map((name) => `branch ${name}`),
-						...environment.tags.map((name) => `tag ${name}`),
-					].join(', ')}${environment.reviewers ? ' · reviewers' : ''}`,
-			),
+			]).map((environment) => `${environment.name}: ${environment.branch}`),
 		).toEqual([
-			'prd: branch main, tag v*',
-			'prd-tests: branch main, tag v*',
-			'prd-approval: tag v* · reviewers',
+			'prd: main',
+			'prd-tests: main',
 		])
 		expect(
 			deployRoleWorkflows('prd', [
@@ -96,13 +84,13 @@ describe('the environments', () => {
 		).toEqual([
 			'acme-org/acme/.github/workflows/main.yml@refs/heads/trunk',
 			'acme-org/acme/.github/workflows/nightly.yml@refs/heads/trunk',
-			'acme-org/acme/.github/workflows/release.yml@refs/tags/v*',
+			'acme-org/acme/.github/workflows/release.yml@refs/heads/trunk',
 			'acme-org/acme/.github/workflows/rollback.yml@refs/heads/trunk',
 		])
 		expect(testEnvironmentName('prd')).toBe('prd-tests')
 	})
 
-	it('keeps the base branch to reviewed pull requests and the v* tags to the approvers', () => {
+	it('keeps the base branch to reviewed pull requests, and a v* tag, which a Release creates, where it is', () => {
 		const [branch, tags] = githubRulesets({
 			approverIds: [
 				42,
@@ -122,7 +110,6 @@ describe('the environments', () => {
 			'refs/tags/v*',
 		])
 		expect(tags?.rules.map((rule) => rule.type)).toEqual([
-			'creation',
 			'update',
 			'deletion',
 		])
@@ -178,8 +165,8 @@ describe('configureGitHubRepository', () => {
 				'7 Release Tags\n',
 			'gh api --paginate user --jq .login': 'owner\n',
 			'gh api --paginate users/owner --jq .id': '42\n',
-			// prd already allows main, and someone added every branch.
-			[POLICIES('prd')]: '1 branch main\n2 branch *\n',
+			// prd already allows main, and still the tags a Release ran on.
+			[POLICIES('prd')]: '1 branch main\n2 tag v*\n',
 		})
 		const lines: string[] = []
 
@@ -198,30 +185,23 @@ describe('configureGitHubRepository', () => {
 			'gh api --method POST repos/acme-org/acme/environments/dev-tests/deployment-branch-policies --input -',
 			'gh api --method PUT repos/acme-org/acme/environments/stg --input -',
 			'gh api --method POST repos/acme-org/acme/environments/stg/deployment-branch-policies --input -',
-			'gh api --method POST repos/acme-org/acme/environments/stg/deployment-branch-policies --input -',
 			'gh api --method PUT repos/acme-org/acme/environments/stg-tests --input -',
-			'gh api --method POST repos/acme-org/acme/environments/stg-tests/deployment-branch-policies --input -',
 			'gh api --method POST repos/acme-org/acme/environments/stg-tests/deployment-branch-policies --input -',
 			'gh api --method PUT repos/acme-org/acme/environments/prd --input -',
 			'gh api --method DELETE repos/acme-org/acme/environments/prd/deployment-branch-policies/2',
-			'gh api --method POST repos/acme-org/acme/environments/prd/deployment-branch-policies --input -',
 			'gh api --method PUT repos/acme-org/acme/environments/prd-tests --input -',
 			'gh api --method POST repos/acme-org/acme/environments/prd-tests/deployment-branch-policies --input -',
-			'gh api --method POST repos/acme-org/acme/environments/prd-tests/deployment-branch-policies --input -',
-			'gh api --method PUT repos/acme-org/acme/environments/prd-approval --input -',
-			'gh api --method POST repos/acme-org/acme/environments/prd-approval/deployment-branch-policies --input -',
 			'gh api --method POST repos/acme-org/acme/rulesets --input -',
 			'gh api --method PUT repos/acme-org/acme/rulesets/7 --input -',
 		])
 		expect(
 			writes
-				.filter((call) => call.command.includes('environments/prd/'))
+				.filter((call) => call.command.includes('environments/stg/'))
 				.map((call) => call.input),
 		).toEqual([
-			undefined,
 			{
-				name: 'v*',
-				type: 'tag',
+				name: 'main',
+				type: 'branch',
 			},
 		])
 
@@ -232,22 +212,14 @@ describe('configureGitHubRepository', () => {
 					`gh api --method PUT repos/acme-org/acme/environments/${environment} --input -`,
 			)?.input
 
-		expect(settings('prd-approval')).toEqual({
+		expect(settings('prd')).toEqual({
 			deployment_branch_policy: {
 				custom_branch_policies: true,
 				protected_branches: false,
 			},
 			prevent_self_review: false,
-			reviewers: [
-				{
-					id: 42,
-					type: 'User',
-				},
-			],
-			wait_timer: 0,
-		})
-		expect(settings('prd')).toMatchObject({
 			reviewers: [],
+			wait_timer: 0,
 		})
 		expect(lines.at(-1)).toBe('Release approvers: owner')
 	})

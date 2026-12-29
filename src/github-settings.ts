@@ -10,9 +10,9 @@ import {
 
 /**
  * The repository's side of the deploy roles' trust, which only GitHub
- * holds: every environment the workflows name, limited to the branches and
- * tags its role trusts, the release approval's reviewers, and the rulesets
- * that keep the base branch and the `v*` tags to reviewed changes. Written
+ * holds: every environment the workflows name, limited to the base branch,
+ * and the rulesets that keep that branch to reviewed changes and a `v*` tag
+ * on the commit it was created on. Written
  * by `bootstrap` with the GitHub CLI of the person running it (`gh auth
  * login`, an administrator of the repository) — no token is kept anywhere.
  *
@@ -61,10 +61,8 @@ export async function configureGitHubRepository(options: {
 		baseBranch,
 		declaredStages(declaration),
 	)) {
-		await writeEnvironment(shell, repository, environment, approverIds)
-		log(
-			`GitHub environment ${environment.name}: ${describeEnvironment(environment)}`,
-		)
+		await writeEnvironment(shell, repository, environment)
+		log(`GitHub environment ${environment.name}: branch ${environment.branch}`)
 	}
 
 	const existing = await existingRulesets(shell, repository)
@@ -129,14 +127,13 @@ async function capture(shell: Shell, command: string[]): Promise<string> {
 }
 
 /**
- * One environment: its settings replaced, then its branch and tag policies
- * brought to exactly the declared ones.
+ * One environment: its settings replaced, then its policies brought to the
+ * base branch alone.
  */
 async function writeEnvironment(
 	shell: Shell,
 	repository: string,
 	environment: GitHubEnvironment,
-	approverIds: readonly number[],
 ): Promise<void> {
 	const path = `repos/${repository}/environments/${environment.name}`
 
@@ -148,20 +145,12 @@ async function writeEnvironment(
 				protected_branches: false,
 			},
 			prevent_self_review: false,
-			reviewers: environment.reviewers
-				? approverIds.map((id) => ({
-						id,
-						type: 'User',
-					}))
-				: [],
+			reviewers: [],
 			wait_timer: 0,
 		}),
 	})
 
-	const wanted = [
-		...environment.branches.map((name) => `branch ${name}`),
-		...environment.tags.map((name) => `tag ${name}`),
-	]
+	const wanted = `branch ${environment.branch}`
 	const present = (
 		await capture(
 			shell,
@@ -184,7 +173,7 @@ async function writeEnvironment(
 		})
 
 	for (const entry of present) {
-		if (!wanted.includes(entry.policy)) {
+		if (entry.policy !== wanted) {
 			await shell.run(
 				githubWrite('DELETE', `${path}/deployment-branch-policies/${entry.id}`),
 				{
@@ -194,18 +183,12 @@ async function writeEnvironment(
 		}
 	}
 
-	for (const policy of wanted) {
-		if (present.some((entry) => entry.policy === policy)) {
-			continue
-		}
-
-		const [type = '', ...name] = policy.split(' ')
-
+	if (present.every((entry) => entry.policy !== wanted)) {
 		await shell.run(githubWrite('POST', `${path}/deployment-branch-policies`), {
 			capture: true,
 			input: JSON.stringify({
-				name: name.join(' '),
-				type,
+				name: environment.branch,
+				type: 'branch',
 			}),
 		})
 	}
@@ -236,15 +219,6 @@ async function existingRulesets(
 			]
 		}),
 	)
-}
-
-function describeEnvironment(environment: GitHubEnvironment): string {
-	const refs = [
-		...environment.branches.map((name) => `branch ${name}`),
-		...environment.tags.map((name) => `tag ${name}`),
-	].join(', ')
-
-	return environment.reviewers ? `${refs}, approved by a reviewer` : refs
 }
 
 function describeRuleset(ruleset: GitHubRuleset): string {

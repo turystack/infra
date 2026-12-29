@@ -1796,16 +1796,16 @@ export type TrustPolicyDocument = {
  * - `sub`: the job names the role's environment (`repo:<repository>:
  *   environment:<name>`), or, for the preview role, runs for a pull request;
  * - `job_workflow_ref`: the job runs one of `workflows`, read at the ref
- *   that workflow runs on — the base branch, or a `v*` tag for a Release
- *   (`<repository>/.github/workflows/release.yml@refs/tags/v*`). A job of
+ *   that workflow runs on, the base branch
+ *   (`<repository>/.github/workflows/release.yml@refs/heads/main`). A job of
  *   another workflow, or of one of these dispatched from another branch,
  *   is refused even in the right environment.
  *
  * IAM reads `job_workflow_ref` from GitHub's token as a condition key of
  * `sts:AssumeRoleWithWebIdentity` (IAM user guide, "Available keys for AWS
  * web identity federation", the GitHub tab). Whoever writes the base branch
- * or a `v*` tag still writes what these workflows run: the rulesets
- * `bootstrap` creates on GitHub keep both to reviewed changes.
+ * still writes what these workflows run: the ruleset `bootstrap` creates on
+ * GitHub keeps it to reviewed changes.
  */
 export function githubTrustPolicy(options: {
 	account: string

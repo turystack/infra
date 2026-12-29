@@ -717,7 +717,7 @@ describe('trust policies', () => {
 					},
 					StringLike: {
 						'token.actions.githubusercontent.com:job_workflow_ref': [
-							'acme-org/acme/.github/workflows/release.yml@refs/tags/v*',
+							'acme-org/acme/.github/workflows/release.yml@refs/heads/main',
 							'acme-org/acme/.github/workflows/rollback.yml@refs/heads/main',
 						],
 					},

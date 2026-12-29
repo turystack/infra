@@ -69,7 +69,7 @@ default. bootstrap and check are the project's; artifact and image, a commit's.
                                   image repository, the artifact buckets and the
                                   blueprint's Amplify app of each stage; then,
                                   with the person's gh, the repository's
-                                  environments, release approval and rulesets
+                                  environments and rulesets
   check                           fail when infra/infra.ts is invalid or deploys
                                   an app folder that does not exist
   domain                          the domain zone's name servers, and whether
@@ -348,8 +348,8 @@ async function main(): Promise<number> {
 
 		process.stdout.write(`${JSON.stringify(shared, null, 2)}\n`)
 
-		// GitHub's side of the roles' trust: the environments their jobs name,
-		// the release approval and the rulesets — with the person's own `gh`.
+		// GitHub's side of the roles' trust: the environments their jobs name
+		// and the rulesets — with the person's own `gh`.
 		await configureGitHubRepository({
 			declaration,
 			log: (line) => process.stdout.write(`${line}\n`),

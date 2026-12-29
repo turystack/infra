@@ -912,8 +912,8 @@ export type InfraDeclaration = {
 	 */
 	repository?: string
 	/**
-	 * The GitHub logins who approve a release into `prd`, create `v*` tags
-	 * and merge into the base branch without a review. Without it,
+	 * The GitHub logins who may move or delete a `v*` tag and merge into the
+	 * base branch without a review. Without it,
 	 * `bootstrap` names the person who runs it.
 	 */
 	releaseApprovers?: readonly string[]

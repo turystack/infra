@@ -107,8 +107,7 @@ the project's own as written, `stg`, `prd`. A stage of its own behaves as
 on developer machines only. Everything else then knows only those stages:
 
 - `bootstrap` creates the deploy role, test role, permissions boundary,
-  Amplify app and GitHub environments of each declared stage only, and the
-  release approval (`prd-approval`) only with `prd`;
+  Amplify app and GitHub environments of each declared stage only;
 - the **build stage** (`buildStage`) is the first in promotion order — `dev`, or
   `prd` alone: its deploy role alone writes artifacts and pushes images, and
   without `dev` it also trusts Main at the base branch, whose App Build
@@ -125,8 +124,8 @@ on developer machines only. Everything else then knows only those stages:
 `defineInfra` gives `email()` the zone as its identity, and without a
 `domain` the declaration is refused — and `workers({ app })` are optional, and so are
 `baseBranch` (`main` by default; `@turystack/pipeline` holds its own to the
-same name) and `releaseApprovers` (GitHub logins; without it, the person
-who runs `bootstrap`).
+same name) and `releaseApprovers` (the GitHub logins that
+bypass the rulesets; without it, the person who runs `bootstrap`).
 
 ### A domain bought outside AWS
 
@@ -914,18 +913,18 @@ the ref it was read at — is one the role lists (`githubTrustPolicy`,
 | Role | Environment | Workflows (`<file>@<ref>`) |
 |---|---|---|
 | `dev-<project>-deploy` | `dev` | `main.yml`, `nightly.yml`, `rollback.yml` @ the base branch |
-| `stg-<project>-deploy` | `stg` | `release.yml` @ `refs/tags/v*`; `nightly.yml`, `rollback.yml` @ the base branch |
-| `prd-<project>-deploy` | `prd` | `release.yml` @ `refs/tags/v*`; `rollback.yml` @ the base branch |
+| `stg-<project>-deploy` | `stg` | `release.yml`, `nightly.yml`, `rollback.yml` @ the base branch |
+| `prd-<project>-deploy` | `prd` | `release.yml`, `rollback.yml` @ the base branch |
 | `dev-<project>-tests` | `dev-tests` | `main.yml`, `nightly.yml` @ the base branch |
-| `stg-<project>-tests` | `stg-tests` | `release.yml` @ `refs/tags/v*`; `nightly.yml` @ the base branch |
-| `prd-<project>-tests` | `prd-tests` | `release.yml` @ `refs/tags/v*`; `nightly.yml` @ the base branch (the Test Sweeper alone) |
+| `stg-<project>-tests` | `stg-tests` | `release.yml`, `nightly.yml` @ the base branch |
+| `prd-<project>-tests` | `prd-tests` | `release.yml`, `nightly.yml` @ the base branch (the Test Sweeper alone) |
 | a stage of the project's own (`qa`) | `qa`, `qa-tests` | the same as `stg` |
 | `<project>-preview` | — (pull request) | `pull-request.yml` @ `refs/pull/*/merge` |
 
 So a job of another workflow, a new workflow file, or one of these
-dispatched from another branch is refused even in the right environment;
-Rollback deploys `prd` without the release approval, by design, but only
-from the base branch. A **test role** is what E2E Smoke, E2E Full, the
+dispatched from another branch is refused even in the right environment. Whoever
+may write to the repository may run a Release or a Rollback, from the base
+branch only. A **test role** is what E2E Smoke, E2E Full, the
 Test Sweeper assume — they run the suite's
 code and every dependency it installs: it reads only the suite's parameters,
 by name (`API_URL`, `TEST_API_KEY`, every site's address), decrypts them through SSM and, with `workers()`,
@@ -937,22 +936,19 @@ role, the preview role and its stage's test role (`OwnRoleUnchanged`).
 ### The repository's side
 
 A trust condition on a workflow file holds only as long as nobody else
-writes that file: whoever pushes to the base branch or creates a `v*` tag
-writes what the roles run. `bootstrap` therefore ends with
+writes that file: whoever pushes to the base branch writes what the
+roles run. `bootstrap` therefore ends with
 `configureGitHubRepository`, through `gh api` as the person running it (an
 administrator of the repository, `gh auth login`; nothing is stored). It
 converges, so it runs again safely:
 
 - **Environments** (`githubEnvironments`): each one the workflows name,
-  with custom deployment branch policies equal to the refs its role trusts
-  (a policy nobody declared is deleted) — `dev`, `dev-tests`: the base
-  branch; `stg`, `stg-tests`, `prd`, `prd-tests`: `v*` tags and the base
-  branch; `prd-approval`: `v*` tags, with the release
-  approvers as required reviewers.
+  limited to the base branch, the only ref its role trusts (a policy nobody
+  declared is deleted), with no required reviewer.
 - **Rulesets** (`githubRulesets`, updated by name): `Base Branch` — no
   deletion, no force push, changes through a pull request with one
-  approving review; `Release Tags` — `refs/tags/v*` created, moved or
-  deleted by nobody. The release approvers bypass both.
+  approving review; `Release Tags` — a `refs/tags/v*`, which a Release
+  creates, is moved or deleted by nobody. The release approvers bypass both.
 
 ### Artifacts written once
 
@@ -982,7 +978,7 @@ The API's image is held the same way by the repository's immutable tags.
 
 A native binary carries its stage's config, so each stage builds its own
 from the same commit (roadmap 29, §3): Main builds `dev`, the Release
-builds `stg` and then `prd` from the tag's commit. Each stage's deploy role
+builds `stg` and then `prd` from the version's commit. Each stage's deploy role
 reads `secretsmanager:GetSecretValue` on its own
 `<stage>/<project>/signing/*` and nothing else of Secrets Manager
 (`MobileSigningRead`); no test role reads a signing secret. A person puts

@@ -72,7 +72,6 @@ export {
 	workers,
 } from './declaration.js'
 export {
-	APPROVAL_ENVIRONMENT,
 	DEFAULT_BASE_BRANCH,
 	deployRoleWorkflows,
 	type GitHubEnvironment,

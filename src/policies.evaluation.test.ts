@@ -2672,9 +2672,9 @@ describe('a role is assumed only by its environment, its workflows and their ref
 			}),
 		)
 
-	it('lets the release, from a v* tag, and the rollback, from main, assume the prd deploy role', () => {
+	it('lets the release and the rollback, from main, assume the prd deploy role', () => {
 		for (const jobWorkflowRef of [
-			workflow('release.yml', TAG),
+			workflow('release.yml', MAIN),
 			workflow('rollback.yml', MAIN),
 		]) {
 			expect(
@@ -2701,11 +2701,12 @@ describe('a role is assumed only by its environment, its workflows and their ref
 			],
 			[
 				'prd',
-				workflow('release.yml', 'refs/heads/main'),
+				workflow('release.yml', 'refs/heads/v1'),
 			],
+			// A Release read at a tag: nothing runs on one.
 			[
 				'prd',
-				workflow('release.yml', 'refs/heads/v1'),
+				workflow('release.yml', TAG),
 			],
 			// Main, the Nightly, the Pull Request and any new workflow file.
 			[
@@ -2724,19 +2725,19 @@ describe('a role is assumed only by its environment, its workflows and their ref
 				'prd',
 				workflow('deploy-anything.yml', MAIN),
 			],
-			// Another repository's release workflow, read at a tag.
+			// Another repository's release workflow.
 			[
 				'prd',
-				`acme-org/fork/.github/workflows/release.yml@${TAG}`,
+				`acme-org/fork/.github/workflows/release.yml@${MAIN}`,
 			],
 			// The right workflow in the test environment: its token names another subject.
 			[
 				'prd-tests',
-				workflow('release.yml', TAG),
+				workflow('release.yml', MAIN),
 			],
 			[
 				'stg',
-				workflow('release.yml', TAG),
+				workflow('release.yml', MAIN),
 			],
 		] as const) {
 			expect(
@@ -2769,10 +2770,7 @@ describe('a role is assumed only by its environment, its workflows and their ref
 	it('keeps the E2E jobs off every deploy role: their environment is the test one', () => {
 		for (const stage of STAGES) {
 			for (const file of testRoleWorkflows(stage)) {
-				const jobWorkflowRef = workflow(
-					`${file}.yml`,
-					file === 'release' ? TAG : MAIN,
-				)
+				const jobWorkflowRef = workflow(`${file}.yml`, MAIN)
 
 				expect(
 					authorize(
