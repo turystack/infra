@@ -96,6 +96,38 @@ describe('stageProgram', {
 		}
 	})
 
+	it('turns Container Insights on only where the declaration asks for it', async () => {
+		const settingsOf = async (declaration: InfraDeclaration) => {
+			const { registered } = await deploy('dev', declaration)
+
+			return ofType(registered, 'aws:ecs/cluster:Cluster').map(
+				(entry) => entry.inputs.settings,
+			)
+		}
+
+		expect(await settingsOf(ACME)).toEqual([
+			[
+				{
+					name: 'containerInsights',
+					value: 'disabled',
+				},
+			],
+		])
+		expect(
+			await settingsOf({
+				...ACME,
+				containerInsights: true,
+			}),
+		).toEqual([
+			[
+				{
+					name: 'containerInsights',
+					value: 'enabled',
+				},
+			],
+		])
+	})
+
 	it('runs the API without any load balancer: API Gateway, a VPC Link and Cloud Map', async () => {
 		const { registered } = await deploy('dev')
 

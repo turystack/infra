@@ -12,6 +12,7 @@ import { apiFunctionsStack } from './api-functions-program.js'
 import {
 	apiArchitecture,
 	apiRuntime,
+	containerInsightsOf,
 	databaseRuntime,
 	dynamodbMigration,
 	forStage,
@@ -544,7 +545,7 @@ export function stageProgram(
 							settings: [
 								{
 									name: 'containerInsights',
-									value: 'enabled',
+									value: containerInsightsOf(declaration, stage),
 								},
 							],
 						},

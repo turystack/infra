@@ -873,6 +873,12 @@ export type InfraDeclaration = {
 	 * live in Postgres, so several API tasks need no cache.
 	 */
 	cache?: RedisDeclaration
+	/**
+	 * CloudWatch Container Insights on the stage's ECS cluster: CPU, memory
+	 * and network of each service, charged per metric. Off by default — no
+	 * alarm reads it. `true` turns it on, for every stage or per stage.
+	 */
+	containerInsights?: PerStage<boolean>
 	database?: PostgresDeclaration
 	/**
 	 * The sites `enabledInfra` took out of `sites`: the API still reads where
@@ -964,6 +970,16 @@ export function defineInfra(input: InfraInput): InfraDeclaration {
 	recordInfraArchitecture(declaration)
 
 	return declaration
+}
+
+/** The ECS setting of Container Insights in a stage: written either way, so turning it off reaches the cluster. */
+export function containerInsightsOf(
+	declaration: Pick<InfraDeclaration, 'containerInsights'>,
+	stage: Stage,
+): 'disabled' | 'enabled' {
+	return forStage(declaration.containerInsights ?? false, stage)
+		? 'enabled'
+		: 'disabled'
 }
 
 /** Whether a piece is deployed: every one is, unless declared `enabled: false`. */
@@ -1412,6 +1428,21 @@ export function infraProblems(declaration: unknown): string[] {
 		problems.push(
 			`baseBranch: expected a branch name ('main'), got ${JSON.stringify(value.baseBranch)}`,
 		)
+	}
+
+	if (value.containerInsights !== undefined) {
+		const perStage = value.containerInsights as unknown
+		const choices = isPerStage(perStage)
+			? Object.values(perStage)
+			: [
+					perStage,
+				]
+
+		if (choices.some((choice) => typeof choice !== 'boolean')) {
+			problems.push(
+				`containerInsights: expected true or false, or one per stage with a default, got ${JSON.stringify(perStage)}`,
+			)
+		}
 	}
 
 	if (

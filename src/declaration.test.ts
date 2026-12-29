@@ -7,6 +7,7 @@ import {
 	type BudgetDeclaration,
 	budget,
 	buildStage,
+	containerInsightsOf,
 	declaredStages,
 	defineInfra,
 	deployedApps,
@@ -28,6 +29,62 @@ import {
 	stopTimeoutSeconds,
 	workers,
 } from './declaration.js'
+
+describe('containerInsights', () => {
+	it('is off unless declared, for every stage or per stage', () => {
+		expect(containerInsightsOf({}, 'prd')).toBe('disabled')
+		expect(
+			containerInsightsOf(
+				{
+					containerInsights: true,
+				},
+				'prd',
+			),
+		).toBe('enabled')
+
+		const onlyProduction = {
+			containerInsights: {
+				default: false,
+				prd: true,
+			},
+		}
+
+		expect(containerInsightsOf(onlyProduction, 'prd')).toBe('enabled')
+		expect(containerInsightsOf(onlyProduction, 'dev')).toBe('disabled')
+	})
+
+	it('refuses what is not true or false, and stages without a default', () => {
+		const problemsOf = (containerInsights: unknown) =>
+			infraProblems({
+				...ACME,
+				containerInsights,
+			}).filter((problem) => problem.startsWith('containerInsights'))
+
+		expect(problemsOf(true)).toEqual([])
+		expect(
+			problemsOf({
+				default: false,
+				prd: true,
+			}),
+		).toEqual([])
+
+		for (const wrong of [
+			'enabled',
+			null,
+			{
+				prd: true,
+			},
+			{
+				default: false,
+				prd: 'yes',
+			},
+		]) {
+			expect(problemsOf(wrong)).toEqual([
+				`containerInsights: expected true or false, or one per stage with a default, got ${JSON.stringify(wrong)}`,
+			])
+		}
+	})
+})
 
 describe('forStage', () => {
 	it('takes the stage value, else the default, else the plain value', () => {

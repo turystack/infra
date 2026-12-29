@@ -269,6 +269,22 @@ Every name is spelled by one catalogue (`names.ts`): resources
 of `@turystack/nestjs-config/env`, bucket names suffixed with the same hash
 `@turystack/nestjs-events` uses. Hosts outside `prd` are `<stage>-<name>.<zone>`.
 
+### Container Insights
+
+CloudWatch Container Insights — CPU, memory and network of each ECS service —
+is **off by default**: CloudWatch charges it per metric, and no alarm of this
+package reads it. Turn it on for every stage, or per stage:
+
+```ts
+export default defineInfra({
+  // …
+  containerInsights: { default: false, prd: true },
+})
+```
+
+The setting is written either way, so taking it out turns it off on the next
+`up`.
+
 ### The variables the API gets
 
 A catalogued name reaches the API when the stage writes it or `secrets` lists
