@@ -111,6 +111,32 @@ describe('deployPolicy', () => {
 		}
 	})
 
+	it('writes the address of the budget, and never reads it, only with budget()', () => {
+		const reaching = (budget: boolean) =>
+			deployPolicy({
+				...policyContext('prd'),
+				budget,
+			}).Statement.filter((statement) =>
+				resources(statement).some((resource) =>
+					resource.endsWith('/acme/DISCORD_WEBHOOK_BUDGET'),
+				),
+			)
+
+		expect(reaching(false)).toEqual([])
+		expect(reaching(true)).toEqual([
+			{
+				Action: [
+					'ssm:PutParameter',
+				],
+				Effect: 'Allow',
+				Resource: [
+					'arn:aws:ssm:us-east-1:123456789012:parameter/acme/DISCORD_WEBHOOK_BUDGET',
+				],
+				Sid: 'BudgetAddress',
+			},
+		])
+	})
+
 	it('scopes every named resource to the stage prefix, the stage parameters or the shared names', () => {
 		for (const stage of STAGES) {
 			const allowed = [
@@ -526,6 +552,7 @@ describe('deployPolicy', () => {
 					appId: 'd1234567890abc',
 					branch: 'main',
 				},
+				budget: true,
 				dynamodbMigration: true,
 				host: true,
 				hostNames,

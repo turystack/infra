@@ -325,6 +325,8 @@ export type PolicyContext = {
 	account: string
 	/** Whether the stage runs the API as functions. */
 	apiFunctions?: boolean
+	/** Whether the project declares `budget()`: the role writes the address of `#budget`. */
+	budget?: boolean
 	/**
 	 * The stage's blueprint on Amplify, when the project has one: the app
 	 * `bootstrap` created for the stage and the branch it builds.
@@ -654,6 +656,25 @@ function deployStatements(context: PolicyContext): PolicyStatement[] {
 			],
 			Sid: 'StageParameters',
 		},
+		...(context.budget
+			? [
+					{
+						// Outside every stage: written, never read.
+						Action: [
+							'ssm:PutParameter',
+						],
+						Effect: 'Allow' as const,
+						Resource: [
+							arn(
+								context,
+								'ssm',
+								`parameter${budgetWebhookParameter(project)}`,
+							),
+						],
+						Sid: 'BudgetAddress',
+					},
+				]
+			: []),
 		{
 			Action: [
 				'kms:Decrypt',
@@ -2521,6 +2542,7 @@ export function budgetPolicy(context: {
 			{
 				Action: [
 					'ce:GetCostAndUsage',
+					'ce:UpdateCostAllocationTagsStatus',
 				],
 				Effect: 'Allow',
 				Resource: '*',

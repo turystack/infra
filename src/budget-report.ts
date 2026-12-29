@@ -190,7 +190,7 @@ export function budgetAnomalies(
 /** The daily message. */
 export function budgetNotice(
 	costs: readonly DailyCost[],
-	/** The project's own, by its tag; empty when the tag is not a cost tag. */
+	/** The project's own, by its tag; empty until AWS counts by it. */
 	own: readonly DailyCost[],
 	period: BudgetPeriod,
 	settings: BudgetSettings,
@@ -255,9 +255,11 @@ export function budgetNotice(
 			`**Last closed day (${period.closed}, UTC):** ${usd(all.day)}`,
 			`**Month to date:** ${usd(all.month)}`,
 			`**Projected for the month:** ${usd(all.projection)} of ${usd(limit)} (${Math.round((all.projection / limit) * 100)}%)`,
-			own.length > 0
-				? `**${settings.project} alone:** ${row(mine)}`
-				: `**${settings.project} alone:** unknown, turystack:project is not an active cost tag`,
+			...(own.length > 0
+				? [
+						`**${settings.project} alone:** ${row(mine)}`,
+					]
+				: []),
 			...(anomalies.length > 0
 				? [
 						'',
@@ -288,6 +290,8 @@ export type BudgetEvent = {
 
 /** Everything the Lambda's code takes from outside, so a test runs it whole. */
 export type BudgetTools = {
+	/** Makes `turystack:project` a cost tag. Doing it again changes nothing. */
+	activateTag: () => Promise<void>
 	colors: typeof DISCORD_COLORS
 	/** The costs of a period, of the account or of one project's tag. */
 	costs: (period: BudgetPeriod, project?: string) => Promise<DailyCost[]>
@@ -339,6 +343,41 @@ export async function handleBudget(
 			tools.colors,
 		),
 	)
+
+	// No cost under the tag: not a cost tag yet, or active since less than a day.
+	if (own.length === 0) {
+		await tools.activateTag()
+	}
+}
+
+/**
+ * Asks Billing to count by `turystack:project`. The account may refuse: only
+ * a standalone account or the organization's management account may, and a tag
+ * is known up to 24 hours after its first resource. The log says why, and
+ * the next report asks again.
+ */
+export async function activateCostTag(
+	update: () => Promise<{
+		Errors?: {
+			Code?: string
+			Message?: string
+		}[]
+	}>,
+	log: (line: string) => void,
+): Promise<void> {
+	try {
+		const refused = (await update()).Errors?.[0]
+
+		log(
+			refused
+				? `turystack:project is not a cost tag yet: ${refused.Message}`
+				: 'turystack:project is an active cost tag: its costs come within 24 hours',
+		)
+	} catch (error) {
+		log(
+			`turystack:project could not be made a cost tag: ${error instanceof Error ? error.name : 'unknown'}`,
+		)
+	}
 }
 
 /**
@@ -348,7 +387,7 @@ export async function handleBudget(
  */
 export function budgetReportSource(settings: BudgetSettings): string {
 	return [
-		"import { CostExplorerClient, GetCostAndUsageCommand } from '@aws-sdk/client-cost-explorer'",
+		"import { CostExplorerClient, GetCostAndUsageCommand, UpdateCostAllocationTagsStatusCommand } from '@aws-sdk/client-cost-explorer'",
 		...readParameterSource(),
 		"const explorer = new CostExplorerClient({ maxAttempts: 1, region: 'us-east-1' })",
 		'const costs = async (period, project) => {',
@@ -373,7 +412,12 @@ export function budgetReportSource(settings: BudgetSettings): string {
 		'  } while (next)',
 		'  return found',
 		'}',
+		`const activateCostTag = ${activateCostTag.toString()}`,
 		'const tools = {',
+		'  activateTag: () => activateCostTag(',
+		"    () => explorer.send(new UpdateCostAllocationTagsStatusCommand({ CostAllocationTagsStatus: [{ Status: 'Active', TagKey: 'turystack:project' }] })),",
+		'    console.log,',
+		'  ),',
 		`  colors: ${JSON.stringify(DISCORD_COLORS)},`,
 		'  costs,',
 		'  now: () => Date.now(),',

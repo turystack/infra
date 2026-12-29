@@ -1237,13 +1237,17 @@ browser):
 Every stage has one topic, `<stage>-<project>-alarms`, and one Lambda of the
 same name that posts each alarm to `#alerts`, when it opens and when it is
 back to normal: the resource, the value, the limit, since when, and the link
-to CloudWatch. The address is a SecureString a person puts, once per stage;
-without it the Lambda says so in its log and nothing fails:
+to CloudWatch. The address is the GitHub secret `DISCORD_WEBHOOK_ALERTS`: the
+deploy writes it to SSM, before `up`, with
 
 ```bash
-aws ssm put-parameter --type SecureString \
-  --name /prd/acme/DISCORD_WEBHOOK_ALERTS --value "<the channel's webhook>"
+turystack-infra discord --stage prd   # DISCORD_WEBHOOK_ALERTS and, with budget(), DISCORD_WEBHOOK_BUDGET
 ```
+
+The value goes in a file only its owner reads, never in an argument or the log,
+and ends as the SecureString `/<stage>/<project>/DISCORD_WEBHOOK_ALERTS`. A
+missing secret is a line in the log: what SSM has stays. Without an address the
+Lambda says so in its log and nothing fails.
 
 | Alarm | Opens when | With |
 |---|---|---|
@@ -1289,8 +1293,9 @@ export default defineInfra({
 
 Only `monthlyLimitUsd` is required: the report is at 9:00 UTC with 8 services
 and the warnings at 50, 80 and 100% by default; without `anomaly` no service
-is singled out. The address is `/<project>/DISCORD_WEBHOOK_BUDGET`, a
-SecureString like the one above.
+is singled out. The address is the GitHub secret `DISCORD_WEBHOOK_BUDGET`,
+written to `/<project>/DISCORD_WEBHOOK_BUDGET` like the one above; the deploy
+role may write it and never read it.
 
 - **Once a day**, a Lambda reads Cost Explorer and posts the last closed day,
   the month to date, the projection, the limit and the situation — `On track`,
@@ -1304,9 +1309,10 @@ SecureString like the one above.
   closed days for each day left. A charge that comes once — a tax, a fee, a
   domain — is in the month and not in the average.
 - **With several projects in the account**, the total is the account's and one
-  line is the project's, by its `turystack:project` tag. AWS only knows it
-  once a person activates the tag: Billing → Cost allocation tags. It takes up
-  to 24 hours, and does not reach the days before.
+  line is the project's, by its `turystack:project` tag. The Lambda makes it a
+  cost tag by itself, and the line comes within 24 hours. In an organization
+  only the management account may: a person activates it there, in Billing →
+  Cost allocation tags. Until then the report has the total alone.
 - **Cost Explorer charges US$ 0.01 a page**: two reads a day, each usually one
   page, about US$ 0.60 a month.
 
@@ -1329,6 +1335,7 @@ turystack-infra deploy-realtime --stage dev --sha <sha>   # the realtime authori
 turystack-infra record --stage dev --sha <sha> [--rollback]
 turystack-infra previous --stage prd
 turystack-infra env --stage dev --keys API_URL,TEST_API_KEY
+turystack-infra discord --stage dev                # the addresses of #alerts and #budget into SSM
 turystack-infra artifact upload|download --app <name> --sha <sha> …
 turystack-infra image --sha <sha>                  # the API's image, built once
 turystack-infra mobile signing --stage dev --app <name> --platform ios|android

@@ -6,6 +6,7 @@ import { pathToFileURL } from 'node:url'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import {
+	activateCostTag,
 	type BudgetEvent,
 	type BudgetSettings,
 	type BudgetTools,
@@ -181,14 +182,12 @@ describe('the message', () => {
 		})
 	})
 
-	it('says so when the tag is not a cost tag, and shows a credit as one', () => {
+	it('leaves the line of the project out while the tag has no cost, and shows a credit as one', () => {
 		const { lines } = notice([
 			once('EC2', 'Credit', -3),
 		])
 
-		expect(lines).toContain(
-			'**acme alone:** unknown, turystack:project is not an active cost tag',
-		)
+		expect(lines.join('\n')).not.toContain('acme alone')
 		expect(lines[0]).toContain('-$3.00')
 	})
 
@@ -221,7 +220,11 @@ describe('the message', () => {
 
 it('answers the schedule with a report, and AWS Budgets with what it said', async () => {
 	const posted: string[] = []
+	let activated = 0
 	const tools: BudgetTools = {
+		activateTag: async () => {
+			activated += 1
+		},
 		colors: DISCORD_COLORS,
 		costs: async (_, project) => (project ? [] : daily('EC2', 2)),
 		now: () => NOW,
@@ -253,6 +256,46 @@ it('answers the schedule with a report, and AWS Budgets with what it said', asyn
 		'On track: AWS $62.00 projected of $80.00',
 		'AWS Budgets: a limit was passed',
 	])
+	expect(activated).toBe(1)
+	await handleBudget({}, 'x', SETTINGS, {
+		...tools,
+		costs: async () => daily('EC2', 2),
+	})
+	expect(activated).toBe(1)
+})
+
+describe('the cost tag', () => {
+	it('is asked for, and a refusal is a line in the log', async () => {
+		const said: string[] = []
+		const log = (line: string) => said.push(line)
+		const denied = Object.assign(new Error('arn:aws:iam::123456789012:x'), {
+			name: 'AccessDeniedException',
+		})
+
+		await activateCostTag(
+			async () => ({
+				Errors: [],
+			}),
+			log,
+		)
+		await activateCostTag(
+			async () => ({
+				Errors: [
+					{
+						Code: '404',
+						Message: 'tag key missing',
+					},
+				],
+			}),
+			log,
+		)
+		await activateCostTag(() => Promise.reject(denied), log)
+		expect(said).toEqual([
+			'turystack:project is an active cost tag: its costs come within 24 hours',
+			'turystack:project is not a cost tag yet: tag key missing',
+			'turystack:project could not be made a cost tag: AccessDeniedException',
+		])
+	})
 })
 
 describe('the Lambda', () => {

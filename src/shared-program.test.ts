@@ -263,8 +263,17 @@ describe('sharedProgram', () => {
 			},
 		})
 
+		const deployPolicyOf = (resources: typeof registered) =>
+			ofType(resources, 'aws:iam/rolePolicy:RolePolicy').find(
+				(policy) => policy.name === 'prd-acme-deploy',
+			)?.inputs.policy
+
+		expect(deployPolicyOf(registered)).toContain('"Sid":"BudgetAddress"')
+
 		const without = await bootstrap()
 
+		expect(deployPolicyOf(without.registered)).toContain('StageParameters')
+		expect(deployPolicyOf(without.registered)).not.toContain('BudgetAddress')
 		expect(ofType(without.registered, 'aws:budgets/budget:Budget')).toEqual([])
 	})
 

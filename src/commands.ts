@@ -18,6 +18,7 @@ import {
 	type Stage,
 } from '@turystack/nestjs-config/env'
 
+import { ALERTS_WEBHOOK_PARAMETER } from './alarm-notices.js'
 import {
 	BLUEPRINT_BUILD_TIMEOUT_MINUTES,
 	BLUEPRINT_COMMIT_VARIABLE,
@@ -33,6 +34,7 @@ import {
 	WARMUP_EVENT,
 	withNewFunctions,
 } from './api-functions.js'
+import { BUDGET_WEBHOOK_PARAMETER } from './budget-report.js'
 import {
 	apiArchitecture,
 	apiRuntime,
@@ -72,6 +74,7 @@ import {
 	previousDeployment,
 	publishFunctionVersion,
 	putObjectOnce,
+	putParameter,
 	readSecureParameter,
 	recordDeployment,
 	registerTaskDefinition,
@@ -100,6 +103,7 @@ import { hostPostgresDockerfile, hostPostgresImageTag } from './host-config.js'
 import {
 	amplifyGitHubAppInstallUrl,
 	artifactKey,
+	budgetWebhookParameter,
 	deployHostName,
 	deploymentsKey,
 	deployRoleName,
@@ -1651,6 +1655,79 @@ export async function envCommand(
 	await appendFile(options.githubEnv, `${lines.join('\n')}\n`)
 
 	return lines.map((line) => line.split('=')[0] ?? '')
+}
+
+/**
+ * `discord`: the addresses the infra's own Lambdas post to, from the job's
+ * environment into SSM. One that is not in the environment is told in the log
+ * and left as SSM has it. No value reaches an argument or the log.
+ */
+export async function discordCommand(
+	context: CommandContext,
+	stage: Stage,
+	environment: Record<string, string | undefined>,
+): Promise<string[]> {
+	const { budget, project, region } = context.declaration
+	const parameters: [
+		string,
+		string,
+	][] = [
+		[
+			ALERTS_WEBHOOK_PARAMETER,
+			parameterName(stage, project, ALERTS_WEBHOOK_PARAMETER),
+		],
+	]
+
+	if (budget) {
+		parameters.push([
+			BUDGET_WEBHOOK_PARAMETER,
+			budgetWebhookParameter(project),
+		])
+	}
+
+	const written: string[] = []
+
+	for (const [key, name] of parameters) {
+		const value = environment[key]?.trim()
+
+		if (!value) {
+			context.log(
+				`${key} is not in the environment: ${name} stays as it is in SSM`,
+			)
+			continue
+		}
+
+		const directory = await mkdtemp(join(tmpdir(), 'turystack-infra-discord-'))
+		const input = join(directory, 'parameter.json')
+
+		try {
+			await writeFile(
+				input,
+				JSON.stringify({
+					Name: name,
+					Overwrite: true,
+					Type: 'SecureString',
+					Value: value,
+				}),
+				{
+					mode: 0o600,
+				},
+			)
+			await context.shell.run(putParameter(input, region), {
+				capture: true,
+			})
+		} finally {
+			await rm(directory, {
+				force: true,
+				recursive: true,
+			})
+		}
+
+		context.log(`${name} written`)
+		written.push(name)
+	}
+
+	return written
 }
 
 /** A store version: `<major>.<minor>.<patch>`, what both stores accept. */

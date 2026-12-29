@@ -20,6 +20,7 @@ import {
 	deployBlueprintCommand,
 	deployRealtimeCommand,
 	deploySiteCommand,
+	discordCommand,
 	downloadArtifactCommand,
 	envCommand,
 	imageCommand,
@@ -95,6 +96,9 @@ default. bootstrap and check are the project's; artifact and image, a commit's.
   previous                        the commit before the stage's current one
   env --keys <A,B>                catalogued values of the stage from SSM into
                                   the job's environment, secrets masked
+  discord                         DISCORD_WEBHOOK_ALERTS and, with budget(),
+                                  DISCORD_WEBHOOK_BUDGET from the environment
+                                  into SSM; one that is missing changes nothing
 
   artifact upload --app <name> --from <dir> --sha <sha> [--include '<globs>']
   artifact download --app <name> --to <dir> --sha <sha>
@@ -545,6 +549,10 @@ async function main(): Promise<number> {
 				),
 				keys: option(values.keys, 'keys').split(',').filter(Boolean),
 			})
+
+			return 0
+		case 'discord':
+			await discordCommand(context, stage, process.env)
 
 			return 0
 		case 'mobile': {

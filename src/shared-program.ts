@@ -507,6 +507,7 @@ export function sharedProgram(
 									branch: blueprint.branch,
 								}
 							: undefined,
+					budget: declaration.budget !== undefined,
 					dynamodbMigration: dynamodbMigration(declaration) !== undefined,
 					host: stageUsesHost(declaration, stage),
 					hostNames: stageHostNames(declaration, stage),

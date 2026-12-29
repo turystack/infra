@@ -386,6 +386,22 @@ export function stopAmplifyJob(options: {
 }
 
 /**
+ * Creates or replaces a parameter from a file, so its value is in no argument:
+ * a process list and a log show the command.
+ */
+export function putParameter(inputFile: string, region: string): Command {
+	return [
+		'aws',
+		'ssm',
+		'put-parameter',
+		'--region',
+		region,
+		'--cli-input-json',
+		`file://${inputFile}`,
+	]
+}
+
+/**
  * A SecureString a person put, decrypted — `None` when it does not exist,
  * so only a real failure fails.
  */
