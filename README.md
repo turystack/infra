@@ -928,8 +928,7 @@ Rollback deploys `prd` without the release approval, by design, but only
 from the base branch. A **test role** is what E2E Smoke, E2E Full, the
 Test Sweeper assume — they run the suite's
 code and every dependency it installs: it reads only the suite's parameters,
-by name (`API_URL`, `TEST_API_KEY`, every site's address, and in `dev`
-`DISCORD_WEBHOOK_URL`), decrypts them through SSM and, with `workers()`,
+by name (`API_URL`, `TEST_API_KEY`, every site's address), decrypts them through SSM and, with `workers()`,
 invokes the stage's functions (`testRolePolicy`) — no artifact, image,
 state, role or other secret. Its token names the test environment, which
 no deploy role trusts. Every deploy role is denied any change to its own
