@@ -335,9 +335,10 @@ describe('bootstrap and up with the blueprint off', {
 
 	it('puts no secret of the blueprint among what up asks for', async () => {
 		const { commands, shell } = fakeShell({
-			'aws ssm get-parameters': JSON.stringify(
-				ACME.secrets.map((name) => `/dev/acme/${name}`),
-			),
+			'aws ssm get-parameters': JSON.stringify([
+				...ACME.secrets.map((name) => `/dev/acme/${name}`),
+				'/sst/bootstrap',
+			]),
 		})
 		const deployed: string[] = []
 

@@ -68,6 +68,7 @@ import {
 	MOBILE_PLATFORMS,
 	type MobilePlatform,
 } from './names.js'
+import { ensureWorkersStorage } from './workers-storage.js'
 
 const USAGE = `Usage: turystack-infra <command> --stage <stage> [options]
 
@@ -135,6 +136,9 @@ const shell: Shell = {
 
 		return new Promise((resolve, reject) => {
 			const child = spawn(program, args, {
+				...(options.cwd && {
+					cwd: options.cwd,
+				}),
 				env: {
 					...process.env,
 					...options.environment,
@@ -390,6 +394,12 @@ async function main(): Promise<number> {
 		}
 
 		process.stdout.write(`${JSON.stringify(shared, null, 2)}\n`)
+
+		await ensureWorkersStorage(declaration, shell, {
+			home: homedir(),
+			log: (line) => process.stdout.write(`${line}\n`),
+			root: process.cwd(),
+		})
 
 		// GitHub's side of the roles' trust: the environments their jobs name
 		// and the rulesets — with the person's own `gh`.

@@ -567,6 +567,9 @@ export function workersStackName(project: string): string {
 	return `${project}-workers`
 }
 
+/** Where SST records the storage it keeps once per account and region. */
+export const SST_BOOTSTRAP_PARAMETER = '/sst/bootstrap'
+
 /**
  * The managed policy `bootstrap` creates for each stage, and that every
  * role the stage's deploy role creates must carry as its permissions

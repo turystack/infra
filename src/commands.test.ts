@@ -266,6 +266,46 @@ describe('upCommand', () => {
 	})
 })
 
+describe("upCommand and the storage of the workers' deploy", () => {
+	const withWorkers = (context: CommandContext): CommandContext => ({
+		...context,
+		declaration: {
+			...context.declaration,
+			workers: workers({
+				app: 'workers',
+			}),
+		},
+	})
+	const parameters = [
+		...EVERY_SECRET,
+		'/dev/acme/BLUEPRINT_AMPLIFY_APP_ID',
+	]
+
+	it("stops before Pulumi while SST's storage does not exist: it is bootstrap's", async () => {
+		const { context, ups } = fake({
+			'aws ssm get-parameters': JSON.stringify(parameters),
+		})
+
+		await expect(upCommand(withWorkers(context), 'dev', 'abc')).rejects.toThrow(
+			'/sst/bootstrap is missing',
+		)
+		expect(ups).toEqual([])
+	})
+
+	it('goes on once it is there', async () => {
+		const { context, ups } = fake({
+			'aws ssm get-parameters': JSON.stringify([
+				...parameters,
+				'/sst/bootstrap',
+			]),
+		})
+
+		await upCommand(withWorkers(context), 'dev', 'abc')
+
+		expect(ups).toHaveLength(1)
+	})
+})
+
 describe("upCommand with the project's own variables", () => {
 	const withVariables = (context: CommandContext): CommandContext => ({
 		...context,

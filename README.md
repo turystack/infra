@@ -1253,9 +1253,10 @@ past about forty sites, the publish policy is the first to fill.
   Lambda and Scheduler. Its `sst.config.ts` gives the
   AWS provider `defaultTags` with both tags, so the stack's resources carry
   them. SST's bootstrap — the state and asset buckets, the `sst-asset`
-  repository, `/sst/bootstrap` — is account-wide and no stage's: a person
-  runs the first `nestjs-events deploy` of the account, once, with an
-  administrator's credentials.
+  repository, `/sst/bootstrap` — is account-wide and no stage's:
+  `bootstrap` has SST create it, once, from an empty app and in a temporary
+  home, so the person's npm configuration does not reach it. `up` refuses to
+  run while it is missing.
 
 The tests evaluate these documents with a small IAM evaluator
 (`policies.evaluation.test.ts`): an artifact overwritten or deleted by any

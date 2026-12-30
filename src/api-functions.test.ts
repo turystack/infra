@@ -470,6 +470,12 @@ describe('an API as functions: the deploy', () => {
 					const text = command.join(' ')
 					const name = /--function-name (\S+)/.exec(text)?.[1]
 
+					if (text.includes('ssm get-parameters')) {
+						return JSON.stringify([
+							'/sst/bootstrap',
+						])
+					}
+
 					if (command[0] === 'tar') {
 						const directory = command.at(-1) as string
 

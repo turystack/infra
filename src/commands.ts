@@ -128,6 +128,7 @@ import {
 	mobileStoreParameterName,
 	parameterName,
 	resourceName,
+	SST_BOOTSTRAP_PARAMETER,
 	sharedNames,
 	testInboxRuleSetName,
 } from './names.js'
@@ -146,6 +147,8 @@ export type Shell = {
 		options?: {
 			/** Return stdout instead of streaming it. */
 			capture?: boolean
+			/** The directory it runs in: this one by default. */
+			cwd?: string
 			/** Added to the command's environment: a credential, never an argument. */
 			environment?: Readonly<Record<string, string>>
 			/** Written to the command's stdin. */
@@ -315,6 +318,11 @@ export async function upCommand(
 		),
 		...publicKeys.map((key) => parameterName(stage, declaration.project, key)),
 		...amplifyApps.map(({ parameter }) => parameter),
+		...(declaration.workers
+			? [
+					SST_BOOTSTRAP_PARAMETER,
+				]
+			: []),
 	]
 
 	if (wanted.length > 0) {
@@ -370,6 +378,12 @@ export async function upCommand(
 							`${parameter} is missing: ${ownerOf(piece)} Amplify app is created by turystack-infra bootstrap — run it (the infra README, "The blueprint on Amplify") before up`,
 					)
 					.join('\n'),
+			)
+		}
+
+		if (declaration.workers && !found.has(SST_BOOTSTRAP_PARAMETER)) {
+			throw new Error(
+				`${SST_BOOTSTRAP_PARAMETER} is missing: the storage SST deploys the workers through is created by turystack-infra bootstrap — run it with an administrator's credentials before up`,
 			)
 		}
 	}
