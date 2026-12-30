@@ -81,7 +81,15 @@ export async function pulumiEngine(
 					runtime: 'nodejs',
 				},
 				pulumiCommand: command,
+				// `secretsProvider` is read when the stack is created alone. A stack
+				// that exists is opened in a new folder, with no settings: without
+				// these, Pulumi asks for a passphrase.
 				secretsProvider,
+				stackSettings: {
+					[stackName]: {
+						secretsProvider,
+					},
+				},
 			},
 		)
 	const stageStack = async (
