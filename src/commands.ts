@@ -147,6 +147,8 @@ export type Shell = {
 		options?: {
 			/** Return stdout instead of streaming it. */
 			capture?: boolean
+			/** With `capture`, its stderr too: to read why AWS refused. */
+			captureErrors?: boolean
 			/** The directory it runs in: this one by default. */
 			cwd?: string
 			/** Added to the command's environment: a credential, never an argument. */

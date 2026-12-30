@@ -8,6 +8,7 @@ import { parseArgs } from 'node:util'
 
 import type { Stage } from '@turystack/nestjs-config/env'
 
+import { accountFindings, accountReport } from './account.js'
 import { ensureStateBackend, pulumiEngine } from './automation.js'
 import { checkInfra } from './check.js'
 import {
@@ -69,6 +70,7 @@ import {
 	MOBILE_PLATFORMS,
 	type MobilePlatform,
 } from './names.js'
+import { releaseWorkersLockCommand } from './workers-lock.js'
 import { ensureWorkersStorage } from './workers-storage.js'
 
 const USAGE = `Usage: turystack-infra <command> --stage <stage> [options]
@@ -84,6 +86,8 @@ default. bootstrap and check are the project's; artifact and image, a commit's.
                                   repository's environments and rulesets
   check                           fail when infra/infra.ts is invalid or deploys
                                   an app folder that does not exist
+  account                         what AWS lets the account do of what infra/infra.ts
+                                  uses; exit 1 while something is blocked
   domain                          the domain zone's name servers, and whether
                                   the domain answers through them yet
   preview  [--comment <file>]     what up would change; --comment writes it as
@@ -106,6 +110,8 @@ default. bootstrap and check are the project's; artifact and image, a commit's.
                                   the same for one of pages, by its key
   deploy-realtime --sha <sha>     the realtime authorizer from a commit's
                                   workers artifact
+  release-lock [--force]          release the lock a dead deploy left on the
+                                  workers; one still in time is kept, and exits 1
   record --sha <sha> [--rollback] append a successful deploy to the stage's
                                   record; --rollback drops the deploys after it
   previous                        the commit before the stage's current one
@@ -148,12 +154,15 @@ const shell: Shell = {
 				stdio: [
 					options.input === undefined ? 'inherit' : 'pipe',
 					options.capture ? 'pipe' : 'inherit',
-					'inherit',
+					options.capture && options.captureErrors ? 'pipe' : 'inherit',
 				],
 			})
 			let output = ''
 
 			child.stdout?.on('data', (chunk: Buffer) => {
+				output += chunk.toString()
+			})
+			child.stderr?.on('data', (chunk: Buffer) => {
 				output += chunk.toString()
 			})
 			child.on('error', reject)
@@ -238,6 +247,9 @@ async function main(): Promise<number> {
 			comment: {
 				type: 'string',
 			},
+			force: {
+				type: 'boolean',
+			},
 			from: {
 				type: 'string',
 			},
@@ -309,6 +321,14 @@ async function main(): Promise<number> {
 		return problems.length === 0 ? 0 : 1
 	}
 
+	if (command === 'account') {
+		const findings = await accountFindings(declaration, shell)
+
+		process.stdout.write(`${accountReport(findings)}\n`)
+
+		return findings.some(({ state }) => state === 'blocked') ? 1 : 0
+	}
+
 	// The zone's name servers and whether the domain answers through them.
 	if (command === 'domain') {
 		const zone = declaration.domain?.zone
@@ -340,6 +360,11 @@ async function main(): Promise<number> {
 		// GitHub answers of the repository — how its tokens name it, which the
 		// roles trust, and whether its plan protects the base branch.
 		await checkRegions(declaration, shell)
+
+		// Said now, not when a deploy fails: AWS takes days to free some of it.
+		process.stdout.write(
+			`What AWS lets this account do:\n${accountReport(await accountFindings(declaration, shell))}\n\n`,
+		)
 
 		const github = await readGitHubRepository(repository, shell)
 
@@ -546,6 +571,12 @@ async function main(): Promise<number> {
 				stage,
 				positionals[1] === undefined ? undefined : migrationOf(positionals[1]),
 			)
+
+			return 0
+		case 'release-lock':
+			await releaseWorkersLockCommand(context, stage, {
+				force: values.force,
+			})
 
 			return 0
 		case 'seed':

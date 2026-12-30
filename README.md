@@ -132,15 +132,55 @@ bypass the rulesets; without it, the person who runs `bootstrap`).
 
 ### A new AWS account
 
+A new account cannot do everything on its first day, and AWS takes from hours
+to days to free it. Ask on the day the account is opened:
+
+```bash
+turystack-infra account
+```
+
+It asks AWS about each thing `infra/infra.ts` uses, creates nothing, and exits
+1 while something is blocked. `bootstrap` prints the same list. Run it with a
+person's credentials: no deploy role reads all of it.
+
+```
+✗ CloudFront: AWS has not verified the account, and refuses every distribution…
+✗ SES: in the sandbox: it sends only to verified addresses, 200 messages a day…
+! Lambda: 10 at once, for every function of the account (AWS's default is 1000)…
+✓ SQS: answers
+```
+
+| What | What a new account gets | Who frees it |
+|---|---|---|
+| CloudFront | may refuse every distribution until AWS verifies the account | a support case, Account and billing. Meanwhile a site or the storage can be served by Cloudflare (`hosting: 'cloudflare'`) |
+| SES | the sandbox: verified addresses only, 200 messages a day | production access, in the SES console (step 5 below) |
+| Lambda | as few as 10 executions at once, for every function | Service Quotas, "Concurrent executions" |
+| EC2, with a host | a few vCPUs | Service Quotas, "Running On-Demand Standard instances" |
+| Fargate | a few vCPUs | Service Quotas, "Fargate On-Demand vCPU resource count" |
+| Amplify, Route 53, API Gateway, ECS, RDS, SQS, EventBridge | one read of each the project uses | AWS's answer is printed |
+
+- **CloudFront has no read that tells.** The command asks for a distribution
+  with a certificate that does not exist: AWS refuses it always, and an account
+  it has not verified it refuses with another message.
 - **One region:** an account opened with AWS's new sign-up may work only in the
   region chosen there. `bootstrap` reads `region` before it creates anything
   and stops with what to change. With a `domain`, ACM in `us-east-1` must be
   allowed too: CloudFront reads the sites' certificates only there. The budget's
   daily report calls Cost Explorer, whose one endpoint is `us-east-1`.
-- **Ten Lambdas at once:** a new account may start with 10 concurrent
-  executions for every function together. Ask for more in Service Quotas
-  (Lambda, "Concurrent executions") before real traffic.
-- **SES's sandbox:** step 5 below.
+
+### A deploy of the workers that died
+
+SST locks a stage's workers while it deploys them. When the machine dies in
+the middle, the lock stays and refuses every deploy after it.
+`@turystack/pipeline` runs `release-lock` before each deploy of the workers:
+
+```bash
+turystack-infra release-lock --stage prd          # a lock older than 30 minutes
+turystack-infra release-lock --stage prd --force  # any lock: sure that its deploy died
+```
+
+A deploy's job ends at 30 minutes, so an older lock belongs to none. A newer
+one is kept and the command exits 1, with whose it is and since when.
 
 ### A domain bought outside AWS
 
@@ -1508,6 +1548,7 @@ role may write it and never read it.
 ```bash
 turystack-infra bootstrap                          # once, with an administrator's credentials and gh
 turystack-infra check                              # the declaration and the app folders it deploys
+turystack-infra account                            # what AWS lets the account do of what the project uses
 turystack-infra domain                             # the zone's name servers; exit 1 until the domain answers through them
 turystack-infra preview --stage dev [--comment f]  # what up would change
 turystack-infra up --stage dev [--image <sha>]     # refuses while a declared secret is missing
@@ -1516,6 +1557,7 @@ turystack-infra outputs --stage dev
 turystack-infra config-json --stage dev --app console [--out dir]
 turystack-infra migrate [postgres|dynamodb] --stage dev  # one migration, or every one
 turystack-infra seed --stage dev                   # the platform's own records, after the migration
+turystack-infra release-lock --stage dev [--force]  # the lock a dead deploy left on the workers
 turystack-infra deploy-api --stage dev --image <sha>  # the tasks, or every function
 turystack-infra deploy-site --stage dev --app console --sha <sha>
 turystack-infra deploy-blueprint --stage dev --sha <sha>  # Amplify builds that commit
