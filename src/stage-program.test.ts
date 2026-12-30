@@ -20,6 +20,7 @@ import {
 	storage,
 	workers,
 } from './declaration.js'
+import { HOST_INSTANCE_IGNORED_CHANGES } from './host-program.js'
 import { runtimeRoleNames } from './names.js'
 import {
 	ATTACHABLE_MANAGED_POLICIES,
@@ -2629,6 +2630,8 @@ describe('stageProgram on the host', {
 		}
 		// The NAT's check is the interface's alone.
 		expect(instance?.inputs).not.toHaveProperty('sourceDestCheck')
+		// Left to the provider, an update would send its default and stop the NAT.
+		expect(HOST_INSTANCE_IGNORED_CHANGES).toContain('sourceDestCheck')
 	})
 
 	it('keeps the host secrets from the API: neither its task role nor its execution role reads them', async () => {

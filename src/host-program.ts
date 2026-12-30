@@ -59,6 +59,18 @@ export const BACKUP_STOP_TIMEOUT_SECONDS = 30
 /** The tag Data Lifecycle Manager finds the host's data volume by. */
 export const SNAPSHOT_TAG = 'turystack:snapshot'
 
+/**
+ * What an update of the running instance leaves alone. `sourceDestCheck`
+ * is the interface's: the instance declares none, and the provider would
+ * send its default, `true`, turning off the NAT of the private subnets.
+ */
+export const HOST_INSTANCE_IGNORED_CHANGES = [
+	'ami',
+	'sourceDestCheck',
+	'userData',
+	'userDataBase64',
+]
+
 /** What the host exports to the rest of the stage program. */
 export type HostOutputs = {
 	/** The host's fixed private address: PgBouncer's and Postgres's. */
@@ -348,11 +360,7 @@ export function hostStack(context: {
 			// on purpose (README, "The host"), never by a routine `up`: a
 			// changed user data would stop and start the instance, and
 			// cloud-init would not even run it again.
-			ignoreChanges: [
-				'ami',
-				'userData',
-				'userDataBase64',
-			],
+			ignoreChanges: HOST_INSTANCE_IGNORED_CHANGES,
 		},
 	)
 
