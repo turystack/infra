@@ -1246,7 +1246,8 @@ past about forty sites, the publish policy is the first to fill.
   it); write SST's state of its own app and stage in `sst-state-*`
   (`<kind>/<project>-workers/<stage>…`), its passphrase
   `/sst/passphrase/<project>-workers/<stage>`, the bundles under
-  `sst-asset-*/assets/`, and read `/sst/bootstrap`. The stack creates no
+  `sst-asset-*/assets/` and its functions' source maps under
+  `sst-asset-*/sourcemap/<its log groups>`, and read `/sst/bootstrap`. The stack creates no
   role on a deployed stage: every function and every schedule runs as
   `<stage>-<project>-workers-role`, which `workers()` creates trusting
   Lambda and Scheduler. Its `sst.config.ts` gives the
@@ -1596,7 +1597,7 @@ granted without a prefix condition; a call outside these grants fails the
 deploy, not silently); and that `nestjs-events deploy` runs end to end
 under the stage's role. The asset bucket `sst-asset-*` is every SST app's
 of the account, its keys `assets/<component>-code-<hash>.zip` carry no
-stage: a stage's role can write a key another stage's deploy then reads,
+stage: a stage's role can write or delete a key another stage's deploy then reads,
 between that deploy's upload and Lambda's copy of it. Closing that needs
 SST to keep each stage's bundles apart, which it does not.
 

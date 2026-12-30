@@ -1546,6 +1546,29 @@ describe("a deploy role deploys its stage's workers, and nothing of another stag
 					'arn:aws:s3:::sst-asset-abc123/assets/OrderCreated-code-0f1e2d.zip',
 			},
 			{
+				action: 's3:PutObjectTagging',
+				resource:
+					'arn:aws:s3:::sst-asset-abc123/assets/OrderCreated-code-0f1e2d.zip',
+			},
+			{
+				action: 's3:GetObjectTagging',
+				resource:
+					'arn:aws:s3:::sst-asset-abc123/assets/OrderCreated-code-0f1e2d.zip',
+			},
+			{
+				action: 's3:DeleteObject',
+				resource:
+					'arn:aws:s3:::sst-asset-abc123/assets/OrderCreated-code-0f1e2d.zip',
+			},
+			{
+				action: 's3:PutObject',
+				resource: `arn:aws:s3:::sst-asset-abc123/sourcemap/arn:aws:logs:${REGION}:${ACCOUNT}:log-group:/aws/lambda/dev-acme-ord-order-created-fn/0f1e2d.bundle.mjs.map`,
+			},
+			{
+				action: 's3:PutObjectTagging',
+				resource: `arn:aws:s3:::sst-asset-abc123/sourcemap/arn:aws:logs:${REGION}:${ACCOUNT}:log-group:/aws/lambda/dev-acme-ord-order-created-fn/0f1e2d.bundle.mjs.map`,
+			},
+			{
 				action: 'ssm:PutParameter',
 				resource: regional('ssm', 'parameter/sst/passphrase/acme-workers/dev'),
 			},
@@ -1567,6 +1590,10 @@ describe("a deploy role deploys its stage's workers, and nothing of another stag
 		const deploy = deployRoleWithWorkers('dev')
 
 		for (const request of [
+			{
+				action: 's3:PutObject',
+				resource: `arn:aws:s3:::sst-asset-abc123/sourcemap/arn:aws:logs:${REGION}:${ACCOUNT}:log-group:/aws/lambda/prd-acme-ord-order-created-fn/0f1e2d.bundle.mjs.map`,
+			},
 			{
 				action: 'lambda:UpdateFunctionCode',
 				resource: regional('lambda', 'function:stg-acme-ord-order-created-fn'),

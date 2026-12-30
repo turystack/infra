@@ -1556,13 +1556,31 @@ function workersStatements(
 			Sid: 'WorkersState',
 		},
 		{
+			// Each bundle is written with the stack's default tags, and the one it
+			// replaces is deleted.
 			Action: [
+				's3:DeleteObject',
 				's3:GetObject',
+				's3:GetObjectTagging',
 				's3:PutObject',
+				's3:PutObjectTagging',
 			],
 			Effect: 'Allow',
 			Resource: 'arn:aws:s3:::sst-asset-*/assets/*',
 			Sid: 'WorkersAssets',
+		},
+		{
+			// A function's source map is filed under its log group's ARN, which
+			// names the stage.
+			Action: [
+				's3:GetObject',
+				's3:GetObjectTagging',
+				's3:PutObject',
+				's3:PutObjectTagging',
+			],
+			Effect: 'Allow',
+			Resource: `arn:aws:s3:::sst-asset-*/sourcemap/${regional('logs', `log-group:/aws/lambda/${prefix}*`)}`,
+			Sid: 'WorkersSourceMaps',
 		},
 		{
 			Action: [
