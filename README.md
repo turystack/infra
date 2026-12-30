@@ -1338,11 +1338,15 @@ browser):
 1. Install the Amplify GitHub App on the GitHub account that owns the
    repository — `https://github.com/apps/aws-amplify-<region>/installations/new`
    — and give it the repository.
-2. Create a GitHub personal access token (classic) with the
-   `admin:repo_hook` scope only, and a short expiry.
-3. Put it in SSM, outside every stage's prefix:
+2. Allow deploy keys on the repository: Amplify reads it through one per app.
+   A new GitHub organization has them off (Settings, Member privileges, Deploy
+   keys); turned off again, the existing ones stop working.
+3. Create a GitHub personal access token (classic) with the
+   `admin:repo_hook` scope, and `repo` when the repository is private
+   (GitHub answers "Not Found" without it), and a short expiry.
+4. Put it in SSM, outside every stage's prefix:
    `aws ssm put-parameter --region <region> --type SecureString --name /<project>/AMPLIFY_GITHUB_ACCESS_TOKEN --value '<token>'`.
-4. Run `bootstrap`. Then delete the parameter and revoke the token:
+5. Run `bootstrap`. Then delete the parameter and revoke the token:
    Amplify keeps none, the apps ignore the token after creation, and the
    encrypted copy in the Pulumi state is useless once revoked. `bootstrap`
    asks for the token again only while an app is still to be created.

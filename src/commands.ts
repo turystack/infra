@@ -1505,9 +1505,10 @@ export async function blueprintAccessToken(
 					`${names.join(', ')}: ${ownerOf(piece)} Amplify app is created connected to GitHub, which takes a personal access token once.`,
 			),
 			`  1. Install the Amplify GitHub App on the repository's GitHub account: ${amplifyGitHubAppInstallUrl(declaration.region)}`,
-			'  2. Create a GitHub personal access token (classic) with the admin:repo_hook scope only.',
-			`  3. aws ssm put-parameter --region ${declaration.region} --type SecureString --name ${parameter} --value '<token>'`,
-			'  4. Run bootstrap again. Amplify does not store the token: once the apps exist, delete the parameter and the token.',
+			'  2. Allow deploy keys on the repository (an organization has them off: Settings, Member privileges, Deploy keys) and keep them on.',
+			'  3. Create a GitHub personal access token (classic) with the admin:repo_hook scope, and repo when the repository is private.',
+			`  4. aws ssm put-parameter --region ${declaration.region} --type SecureString --name ${parameter} --value '<token>'`,
+			'  5. Run bootstrap again. Amplify does not store the token: once the apps exist, delete the parameter and the token.',
 		].join('\n'),
 	)
 }
