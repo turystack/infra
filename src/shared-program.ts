@@ -852,8 +852,8 @@ function amplifyApp(
  *   rule;
  * - the indexer, which files each message under `inbox/<recipient>/`, with
  *   a role that reads `raw/` and writes `inbox/` of that bucket alone —
- *   both named `<project>-test-inbox-indexer-<stage>`, outside the stage's
- *   prefix, so the stage's deploy role changes neither;
+ *   both named `<stage>-<project>-test-inbox-indexer`, which the stage's
+ *   deploy role is denied;
  * - the stage's rule in the project's rule set: the domain's recipients,
  *   spam and virus scan, written raw, then indexed.
  */

@@ -433,7 +433,7 @@ creates, per stage:
 - the bucket `<stage>-<project>-test-inbox-<hash>`: private, every object
   expired after 7 days; its policy lets `ses.amazonaws.com` write under
   `raw/` only for this account's rule of this stage;
-- the indexer `<project>-test-inbox-indexer-<stage>` (Node.js 22, inline
+- the indexer `<stage>-<project>-test-inbox-indexer` (Node.js 22, inline
   code from `testInboxIndexerSource`), which copies a received message to
   `inbox/<recipient>/<received at>-<message id>.eml` — the key the library
   lists an address by — only when the stage itself sent it: the From header

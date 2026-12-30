@@ -332,6 +332,7 @@ describe('sharedProgram', () => {
 			'TestParameters',
 			'TestSecureParameters',
 			'TestHandlers',
+			'NoTestInboxIndexer',
 		])
 	})
 
@@ -1064,9 +1065,9 @@ describe('stageHostNames', () => {
 		const functions = ofType(registered, 'aws:lambda/function:Function')
 
 		expect(functions.map((entry) => entry.inputs.name)).toEqual([
-			'acme-test-inbox-indexer-dev',
-			'acme-test-inbox-indexer-stg',
-			'acme-test-inbox-indexer-prd',
+			'dev-acme-test-inbox-indexer',
+			'stg-acme-test-inbox-indexer',
+			'prd-acme-test-inbox-indexer',
 		])
 		// Each files only what its stage's sending identity sent.
 		expect(

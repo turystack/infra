@@ -32,7 +32,6 @@ import {
 	testInboxIndexerName,
 	testInboxRuleName,
 	testInboxRuleSetName,
-	testRoleName,
 	workersStackName,
 } from './names.js'
 import { TEST_INBOX_PREFIX, TEST_INBOX_RAW_PREFIX } from './test-inbox.js'
@@ -504,7 +503,6 @@ export const PUBLISH_STATEMENTS = [
 	'MobileArtifacts',
 	'MobileSigningRead',
 	'MobileStoreCredentialsRead',
-	'StageAlarmFunction',
 	'StageAlarms',
 	'StageAlarmTopic',
 	'StageEmail',
@@ -1056,15 +1054,21 @@ function deployStatements(context: PolicyContext): PolicyStatement[] {
 		statements.push({
 			// The test inbox is bootstrap's: who may write into it (the bucket
 			// policy) and how long it keeps (the lifecycle) are not the
-			// stage's to change, and its bucket is not the stage's to drop.
+			// stage's to change, and its bucket is not the stage's to drop. Nor
+			// is its indexer, which carries the stage's prefix.
 			Action: [
+				'lambda:*',
+				'logs:*',
 				's3:DeleteBucket*',
 				's3:PutBucket*',
 				's3:PutEncryptionConfiguration',
 				's3:PutLifecycleConfiguration',
 			],
 			Effect: 'Deny',
-			Resource: `arn:aws:s3:::${testInboxBucketName(context)}`,
+			Resource: [
+				`arn:aws:s3:::${testInboxBucketName(context)}`,
+				...testInboxIndexerArns(context),
+			],
 			Sid: 'TestInboxBootstrapOwned',
 		})
 	}
@@ -1073,13 +1077,15 @@ function deployStatements(context: PolicyContext): PolicyStatement[] {
 		{
 			// A role that rewrites its own policy is scoped to nothing: the
 			// stage's roles match its prefix, and its own deploy role is one
-			// of them. The preview role is held the same way.
+			// of them. The preview role and the test inbox's are held the same way.
 			Action: ROLE_CHANGE_ACTIONS,
 			Effect: 'Deny',
 			Resource: [
 				roleArn(deployRoleName(stage, project)),
 				roleArn(previewRoleName(project)),
-				roleArn(testRoleName(stage, project)),
+				// The tests' and the test inbox indexer's: one pattern for the two
+				// keeps the policy under IAM's size.
+				roleArn(`${prefix}test*`),
 			],
 			Sid: 'OwnRoleUnchanged',
 		},
@@ -1429,6 +1435,12 @@ function workersStatements(
 				ArnLike: {
 					'lambda:FunctionArn': regional('lambda', `function:${prefix}*`),
 				},
+				ArnNotLike: {
+					'lambda:FunctionArn': regional(
+						'lambda',
+						`function:${testInboxIndexerName(stage, project)}*`,
+					),
+				},
 			},
 			Effect: 'Allow',
 			Resource: '*',
@@ -1709,6 +1721,19 @@ export function permissionsBoundaryPolicy(context: {
 				Resource: '*',
 				Sid: 'NoIdentityChanges',
 			},
+			...(context.sesIdentity
+				? [
+						{
+							Action: [
+								'lambda:*',
+								'logs:*',
+							],
+							Effect: 'Deny' as const,
+							Resource: testInboxIndexerArns(context),
+							Sid: 'NoTestInboxIndexer',
+						},
+					]
+				: []),
 			...tagsOwnValue(stage, project),
 		],
 		Version: '2012-10-17',
@@ -1976,6 +2001,18 @@ export function testRolePolicy(context: {
 				context.project,
 				prefix,
 			),
+			{
+				Action: [
+					'lambda:InvokeFunction',
+				],
+				Effect: 'Deny',
+				Resource: arn(
+					context,
+					'lambda',
+					`function:${testInboxIndexerName(context.stage, context.project)}*`,
+				),
+				Sid: 'NoTestInboxIndexer',
+			},
 		)
 	}
 
@@ -2371,6 +2408,21 @@ export type ResourcePolicyStatement = PolicyStatement & {
 export type ResourcePolicyDocument = {
 	Statement: ResourcePolicyStatement[]
 	Version: '2012-10-17'
+}
+
+/** The stage's test inbox indexer and its log group, versions and streams included. */
+function testInboxIndexerArns(context: {
+	account: string
+	project: string
+	region: string
+	stage: Stage
+}): string[] {
+	const name = testInboxIndexerName(context.stage, context.project)
+
+	return [
+		arn(context, 'lambda', `function:${name}*`),
+		arn(context, 'logs', `log-group:/aws/lambda/${name}*`),
+	]
 }
 
 /** The ARN of a stage's receipt rule, inside the project's rule set. */

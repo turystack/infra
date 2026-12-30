@@ -480,11 +480,12 @@ export function testInboxRuleName(stage: Stage, project: string): string {
 
 /**
  * The function that files what SES received by address, and its role:
- * `bootstrap`'s, named outside the stage's prefix so no stage's deploy role
- * changes them.
+ * `<stage>-<project>-test-inbox-indexer`, `bootstrap`'s. The stage's grants
+ * cover its prefix, so the policies deny this name to the deploy role, to the
+ * roles it creates and to the test role.
  */
 export function testInboxIndexerName(stage: Stage, project: string): string {
-	return `${project}-test-inbox-indexer-${stage}`
+	return resourceName(stage, project, 'test-inbox-indexer')
 }
 
 /** Days the test inbox keeps a message. */

@@ -425,7 +425,7 @@ describe('deployPolicy', () => {
 		expect(JSON.stringify(previewPolicy(CONTEXT))).not.toContain('amplify:')
 	})
 
-	it('never lets a deploy role change its own role, which its stage prefix matches, nor the preview role or its test role', () => {
+	it("never lets a deploy role change its own role, which its stage prefix matches, nor the preview role or the tests' roles", () => {
 		for (const stage of STAGES) {
 			const document = deployDocuments(stage)
 			const own = `arn:aws:iam::123456789012:role/${stage}-acme-deploy`
@@ -451,7 +451,7 @@ describe('deployPolicy', () => {
 			expect(deny?.Resource).toEqual([
 				own,
 				'arn:aws:iam::123456789012:role/acme-preview',
-				`arn:aws:iam::123456789012:role/${stage}-acme-tests`,
+				`arn:aws:iam::123456789012:role/${stage}-acme-test*`,
 			])
 			expect(deny?.Condition).toBeUndefined()
 			expect(deny?.Action).toEqual([

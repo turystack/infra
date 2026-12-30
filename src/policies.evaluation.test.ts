@@ -2091,10 +2091,11 @@ describe('the test inbox is read by its own stage and project only', () => {
 			)
 		}
 
-		for (const request of [
+		for (const { sid, ...request } of [
 			{
 				action: 'lambda:UpdateFunctionCode',
 				resource: `arn:aws:lambda:${REGION}:${ACCOUNT}:function:${indexer}`,
+				sid: 'TestInboxBootstrapOwned',
 			},
 			{
 				action: 'iam:PutRolePolicy',
@@ -2102,10 +2103,75 @@ describe('the test inbox is read by its own stage and project only', () => {
 					'iam:PermissionsBoundary': boundaryArn('dev'),
 				},
 				resource: role(indexer),
+				sid: 'OwnRoleUnchanged',
 			},
 		]) {
-			expect(authorize(deploy, request).decision).not.toBe('Allow')
+			expectDeniedBy(authorize(deploy, request), sid)
 		}
+
+		const functionArn = `arn:aws:lambda:${REGION}:${ACCOUNT}:function:${indexer}`
+		const mapping = (name: string) =>
+			authorize(deploy, {
+				action: 'lambda:CreateEventSourceMapping',
+				context: {
+					'lambda:FunctionArn': `arn:aws:lambda:${REGION}:${ACCOUNT}:function:${name}`,
+				},
+				resource: `arn:aws:lambda:${REGION}:${ACCOUNT}:event-source-mapping:*`,
+			}).decision
+
+		expect(mapping('dev-acme-send-birthday')).toBe('Allow')
+		expect(mapping(indexer)).not.toBe('Allow')
+
+		// Nor a role it creates, whatever that role is given.
+		const created = {
+			boundary: boundaryOf('dev'),
+			identity: [
+				{
+					Statement: [
+						{
+							Action: [
+								'*',
+							],
+							Effect: 'Allow' as const,
+							Resource: '*',
+							Sid: 'Everything',
+						},
+					],
+					Version: '2012-10-17' as const,
+				},
+			],
+		}
+
+		expectDeniedBy(
+			authorize(created, {
+				action: 'lambda:UpdateFunctionCode',
+				resource: functionArn,
+			}),
+			'NoTestInboxIndexer',
+		)
+
+		// Nor the E2E jobs, which invoke the stage's handlers.
+		expectDeniedBy(
+			authorize(
+				{
+					identity: [
+						testRolePolicy({
+							account: ACCOUNT,
+							parameterKeys: [],
+							project: 'acme',
+							region: REGION,
+							stage: 'dev',
+							workers: true,
+						}),
+					],
+				},
+				{
+					action: 'lambda:InvokeFunction',
+					resource: functionArn,
+				},
+			),
+			'NoTestInboxIndexer',
+		)
 
 		// The workers' deploy manages the stage's functions, and no other
 		// stage's (the E2E jobs invoke them with the test role instead).

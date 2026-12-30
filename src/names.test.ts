@@ -150,10 +150,7 @@ describe('the name catalogue', () => {
 		expect(testInboxRuleSetName('acme')).toBe('acme-test-inbox')
 		expect(testInboxRuleName('dev', 'acme')).toBe('dev-acme-test-inbox')
 		expect(testInboxIndexerName('dev', 'acme')).toBe(
-			'acme-test-inbox-indexer-dev',
-		)
-		expect(testInboxIndexerName('dev', 'acme').startsWith('dev-acme-')).toBe(
-			false,
+			'dev-acme-test-inbox-indexer',
 		)
 	})
 })
