@@ -210,9 +210,12 @@ describe('the AWS CLI calls', () => {
 			port: 3000,
 		})
 
+		expect(dockerfile).toContain('RUN pnpm install --frozen-lockfile\n')
+		// The API and what it is made of: no other app is built into its image.
 		expect(dockerfile).toContain(
-			'RUN pnpm install --frozen-lockfile && pnpm build',
+			'RUN pnpm --filter "./domains/*" --filter "./packages/*" --filter "./apps/api" run --if-present build\n',
 		)
+		expect(dockerfile).not.toContain('pnpm build')
 		expect(dockerfile).toContain('WORKDIR /repository/apps/api')
 		expect(dockerfile).toContain(`CMD ${JSON.stringify(apiStartCommand(15))}`)
 		expect(dockerfile.startsWith('FROM node:24-slim AS build\n')).toBe(true)
