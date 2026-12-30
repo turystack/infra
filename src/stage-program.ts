@@ -1,4 +1,5 @@
 import * as aws from '@pulumi/aws'
+import * as cloudflare from '@pulumi/cloudflare'
 import * as pulumi from '@pulumi/pulumi'
 import * as random from '@pulumi/random'
 import { ENV, type EnvName, type Stage } from '@turystack/nestjs-config/env'
@@ -25,12 +26,16 @@ import {
 	realtimeAuthorizerHandler,
 	type ServiceDeclaration,
 	type ServiceRuntime,
+	siteHostings,
 	stageUsesHost,
 	stopTimeoutSeconds,
+	usesCloudflare,
 } from './declaration.js'
+import { CLOUDFLARE_PRODUCTION_BRANCH } from './deploy-commands.js'
 import { type HostOutputs, hostStack, VPC_CIDR } from './host-program.js'
 import {
 	busName,
+	CLOUDFLARE_API_TOKEN_KEY,
 	dynamodbMigrationRoleName,
 	EMAIL_DMARC_POLICY,
 	emailDmarcRecordName,
@@ -110,7 +115,10 @@ export type StageOutputs = {
 		string,
 		{
 			bucket: pulumi.Output<string>
-			distribution: pulumi.Output<string>
+			/** The CloudFront distribution, when the site is published there. */
+			distribution?: pulumi.Output<string>
+			/** The Cloudflare Pages project, when it is published there. */
+			pagesProject?: pulumi.Output<string>
 			url: pulumi.Output<string>
 		}
 	>
@@ -1148,7 +1156,23 @@ export function stageProgram(
 			...realtimeOutputs,
 		}
 
-		// Sites: a private bucket behind CloudFront, the SPA fallback, /config.json.
+		const cloudflareProvider = usesCloudflare(declaration)
+			? new cloudflare.Provider(name('cloudflare'), {
+					apiToken: pulumi.secret(
+						aws.ssm.getParameterOutput(
+							{
+								name: parameterName(stage, project, CLOUDFLARE_API_TOKEN_KEY),
+								withDecryption: true,
+							},
+							opts,
+						).value,
+					),
+				})
+			: undefined
+
+		// Sites: a private bucket with the files and /config.json, served by
+		// CloudFront, by Cloudflare Pages — which `deploy-site` uploads them to —
+		// or by one with the other ready.
 		for (const declared of Object.values(declaration.sites).sort(
 			(left, right) => left.app.localeCompare(right.app),
 		)) {
@@ -1185,139 +1209,180 @@ export function stageProgram(
 				opts,
 			)
 
-			const access = new aws.cloudfront.OriginAccessControl(
-				site,
-				{
-					name: site,
-					originAccessControlOriginType: 's3',
-					signingBehavior: 'always',
-					signingProtocol: 'sigv4',
-				},
-				opts,
-			)
 			const host = zone
 				? hostName(stage, declared.subdomain, declaration.domain?.zone ?? '')
 				: undefined
-			const validated = host ? certificate(site, host, global) : undefined
-			const distribution = new aws.cloudfront.Distribution(
-				site,
-				{
-					aliases: host
-						? [
-								host,
-							]
-						: [],
-					// The router owns every path: a missing object is the app.
-					customErrorResponses: [
-						403,
-						404,
-					].map((errorCode) => ({
-						errorCode,
-						responseCode: 200,
-						responsePagePath: '/index.html',
-					})),
-					defaultCacheBehavior: {
-						allowedMethods: [
-							'GET',
-							'HEAD',
-						],
-						cachedMethods: [
-							'GET',
-							'HEAD',
-						],
-						cachePolicyId: USE_ORIGIN_CACHE_CONTROL_POLICY,
-						compress: true,
-						targetOriginId: 'site',
-						viewerProtocolPolicy: 'redirect-to-https',
+			const hostings = siteHostings(declared)
+			const cloudfront = () => {
+				const access = new aws.cloudfront.OriginAccessControl(
+					site,
+					{
+						name: site,
+						originAccessControlOriginType: 's3',
+						signingBehavior: 'always',
+						signingProtocol: 'sigv4',
 					},
-					defaultRootObject: 'index.html',
-					enabled: true,
-					origins: [
-						{
-							domainName: bucket.bucketRegionalDomainName,
-							originAccessControlId: access.id,
-							originId: 'site',
+					opts,
+				)
+				const validated = host ? certificate(site, host, global) : undefined
+				const distribution = new aws.cloudfront.Distribution(
+					site,
+					{
+						aliases: host
+							? [
+									host,
+								]
+							: [],
+						// The router owns every path: a missing object is the app.
+						customErrorResponses: [
+							403,
+							404,
+						].map((errorCode) => ({
+							errorCode,
+							responseCode: 200,
+							responsePagePath: '/index.html',
+						})),
+						defaultCacheBehavior: {
+							allowedMethods: [
+								'GET',
+								'HEAD',
+							],
+							cachedMethods: [
+								'GET',
+								'HEAD',
+							],
+							cachePolicyId: USE_ORIGIN_CACHE_CONTROL_POLICY,
+							compress: true,
+							targetOriginId: 'site',
+							viewerProtocolPolicy: 'redirect-to-https',
 						},
-					],
-					restrictions: {
-						geoRestriction: {
-							restrictionType: 'none',
-						},
-					},
-					viewerCertificate: validated
-						? {
-								acmCertificateArn: validated.certificateArn,
-								minimumProtocolVersion: 'TLSv1.2_2021',
-								sslSupportMethod: 'sni-only',
-							}
-						: {
-								cloudfrontDefaultCertificate: true,
+						defaultRootObject: 'index.html',
+						enabled: true,
+						origins: [
+							{
+								domainName: bucket.bucketRegionalDomainName,
+								originAccessControlId: access.id,
+								originId: 'site',
 							},
-				},
-				opts,
-			)
+						],
+						restrictions: {
+							geoRestriction: {
+								restrictionType: 'none',
+							},
+						},
+						viewerCertificate: validated
+							? {
+									acmCertificateArn: validated.certificateArn,
+									minimumProtocolVersion: 'TLSv1.2_2021',
+									sslSupportMethod: 'sni-only',
+								}
+							: {
+									cloudfrontDefaultCertificate: true,
+								},
+					},
+					opts,
+				)
 
-			new aws.s3.BucketPolicy(
-				site,
-				{
-					bucket: bucket.id,
-					policy: pulumi
-						.all([
-							bucket.arn,
-							distribution.arn,
-						])
-						.apply(([bucketArn, distributionArn]) =>
-							JSON.stringify({
-								Statement: [
-									{
-										Action: 's3:GetObject',
-										Condition: {
-											StringEquals: {
-												'AWS:SourceArn': distributionArn,
+				new aws.s3.BucketPolicy(
+					site,
+					{
+						bucket: bucket.id,
+						policy: pulumi
+							.all([
+								bucket.arn,
+								distribution.arn,
+							])
+							.apply(([bucketArn, distributionArn]) =>
+								JSON.stringify({
+									Statement: [
+										{
+											Action: 's3:GetObject',
+											Condition: {
+												StringEquals: {
+													'AWS:SourceArn': distributionArn,
+												},
 											},
+											Effect: 'Allow',
+											Principal: {
+												Service: 'cloudfront.amazonaws.com',
+											},
+											Resource: `${bucketArn}/*`,
+											Sid: 'CloudFront',
 										},
-										Effect: 'Allow',
-										Principal: {
-											Service: 'cloudfront.amazonaws.com',
-										},
-										Resource: `${bucketArn}/*`,
-										Sid: 'CloudFront',
-									},
-								],
-								Version: '2012-10-17',
-							}),
-						),
-				},
-				opts,
-			)
+									],
+									Version: '2012-10-17',
+								}),
+							),
+					},
+					opts,
+				)
 
-			if (host && zone) {
+				return distribution
+			}
+			const distribution = hostings.includes('cloudfront')
+				? cloudfront()
+				: undefined
+			const pages =
+				hostings.includes('cloudflare') && cloudflareProvider
+					? cloudflarePages({
+							accountId: declaration.cloudflare?.accountId ?? '',
+							host,
+							name: site,
+							provider: cloudflareProvider,
+						})
+					: undefined
+			const served =
+				hostings[0] === 'cloudflare' && pages
+					? pages.address
+					: distribution?.domainName
+
+			if (host && zone && served) {
 				new aws.route53.Record(
 					site,
 					{
-						aliases: [
-							{
-								evaluateTargetHealth: false,
-								name: distribution.domainName,
-								zoneId: distribution.hostedZoneId,
-							},
-						],
+						...(hostings[0] === 'cloudflare'
+							? {
+									records: [
+										served,
+									],
+									ttl: 60,
+									type: 'CNAME',
+								}
+							: {
+									aliases: [
+										{
+											evaluateTargetHealth: false,
+											name: served,
+											zoneId: distribution?.hostedZoneId ?? '',
+										},
+									],
+									type: 'A',
+								}),
 						name: host,
-						type: 'A',
 						zoneId: zone.zoneId,
 					},
-					opts,
+					{
+						...opts,
+						// A name holds an A record or a CNAME, never both: moving the
+						// site to the other hosting takes the old one out first.
+						deleteBeforeReplace: true,
+					},
 				)
 			}
 
 			const url = host
 				? pulumi.output(`https://${host}`)
-				: pulumi.interpolate`https://${distribution.domainName}`
+				: pulumi.interpolate`https://${served ?? ''}`
 
 			write(siteParameter(declared.app, declared.signIn), url)
 			outputs.sites[declared.app] = {
 				bucket: bucket.bucket,
-				distribution: distribution.id,
+				...(distribution && {
+					distribution: distribution.id,
+				}),
+				...(pages && {
+					pagesProject: pages.project,
+				}),
 				url,
 			}
 		}
@@ -1528,6 +1593,64 @@ export function stageProgram(
 		}
 
 		return outputs
+	}
+}
+
+/**
+ * A site's project on Cloudflare Pages, empty until `deploy-site` uploads to
+ * it, and the site's host on it. The host is added before its CNAME: a
+ * record that arrives first answers 522.
+ */
+function cloudflarePages(options: {
+	accountId: string
+	host: string | undefined
+	name: string
+	provider: cloudflare.Provider
+}): {
+	/** What the site's CNAME points at. */
+	address: pulumi.Output<string>
+	project: pulumi.Output<string>
+} {
+	const { accountId, host, name, provider } = options
+	const project = new cloudflare.PagesProject(
+		name,
+		{
+			accountId,
+			name,
+			productionBranch: CLOUDFLARE_PRODUCTION_BRANCH,
+		},
+		{
+			provider,
+		},
+	)
+
+	if (!host) {
+		return {
+			address: project.subdomain,
+			project: project.name,
+		}
+	}
+
+	const domain = new cloudflare.PagesDomain(
+		name,
+		{
+			accountId,
+			name: host,
+			projectName: project.name,
+		},
+		{
+			provider,
+		},
+	)
+
+	return {
+		address: pulumi
+			.all([
+				project.subdomain,
+				domain.id,
+			])
+			.apply(([subdomain]) => subdomain),
+		project: project.name,
 	}
 }
 

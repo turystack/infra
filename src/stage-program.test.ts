@@ -674,6 +674,125 @@ describe('stageProgram', {
 		)
 	})
 
+	describe('a site on Cloudflare Pages', () => {
+		const cloudflare = {
+			accountId: '0'.repeat(32),
+		}
+		const withConsole = (
+			options: Partial<Parameters<typeof site>[0]>,
+		): InfraDeclaration => ({
+			...ACME,
+			cloudflare,
+			domain: {
+				zone: 'acme.com',
+			},
+			sites: {
+				console: site({
+					app: 'console',
+					...options,
+				}),
+			},
+		})
+		const records = (registered: Registered[]) =>
+			ofType(registered, 'aws:route53/record:Record').filter(
+				(entry) => entry.name === 'prd-acme-site-console',
+			)
+
+		it('gets a project, its host and the CNAME, and nothing of CloudFront', async () => {
+			const { outputs, registered } = await deploy(
+				'prd',
+				withConsole({
+					hosting: 'cloudflare',
+				}),
+			)
+
+			expect(
+				ofType(registered, 'aws:cloudfront/distribution:Distribution'),
+			).toEqual([])
+			expect(
+				ofType(registered, 'cloudflare:index/pagesProject:PagesProject')[0]
+					?.inputs,
+			).toMatchObject({
+				...cloudflare,
+				name: 'prd-acme-site-console',
+				productionBranch: 'main',
+			})
+			expect(
+				ofType(registered, 'cloudflare:index/pagesDomain:PagesDomain')[0]
+					?.inputs,
+			).toMatchObject({
+				name: 'console.acme.com',
+				projectName: 'prd-acme-site-console',
+			})
+			expect(records(registered).map((entry) => entry.inputs)).toEqual([
+				{
+					name: 'console.acme.com',
+					records: [
+						'prd-acme-site-console.pages.dev',
+					],
+					ttl: 60,
+					type: 'CNAME',
+					zoneId: 'Z0123456789',
+				},
+			])
+			expect(await resolvedValue(outputs.sites.console?.url)).toBe(
+				'https://console.acme.com',
+			)
+			expect(outputs.sites.console?.distribution).toBeUndefined()
+			expect(await resolvedValue(outputs.sites.console?.pagesProject)).toBe(
+				'prd-acme-site-console',
+			)
+		})
+
+		it.each([
+			[
+				'cloudflare',
+				'cloudfront',
+				'CNAME',
+			],
+			[
+				'cloudfront',
+				'cloudflare',
+				'A',
+			],
+		] as const)(
+			'points at %s with %s ready',
+			async (hosting, standby, type) => {
+				const { registered } = await deploy(
+					'prd',
+					withConsole({
+						hosting,
+						standby,
+					}),
+				)
+
+				expect(
+					ofType(registered, 'aws:cloudfront/distribution:Distribution'),
+				).toHaveLength(1)
+				expect(
+					ofType(registered, 'cloudflare:index/pagesProject:PagesProject'),
+				).toHaveLength(1)
+				expect(records(registered).map((entry) => entry.inputs.type)).toEqual([
+					type,
+				])
+			},
+		)
+
+		it('answers at pages.dev without a domain', async () => {
+			const { outputs } = await deploy('prd', {
+				...withConsole({
+					hosting: 'cloudflare',
+				}),
+				domain: undefined,
+				email: undefined,
+			})
+
+			expect(await resolvedValue(outputs.sites.console?.url)).toBe(
+				'https://prd-acme-site-console.pages.dev',
+			)
+		})
+	})
+
 	it("writes a site's public keys, read from SSM, in its own /config.json only", async () => {
 		const { registered } = await deploy('dev', {
 			...ACME,

@@ -451,11 +451,21 @@ export function service(options: {
  * its origin for the API: `AUTH_APP_URL` for the sign-in app, else
  * `<APP>_ORIGIN`.
  */
+/** Where a site is served from: AWS's CDN, or Cloudflare Pages. */
+export const SITE_HOSTINGS = [
+	'cloudfront',
+	'cloudflare',
+] as const
+
+export type SiteHosting = (typeof SITE_HOSTINGS)[number]
+
 export type SiteDeclaration = {
 	/** The folder under `apps/`. */
 	app: string
 	/** `false` keeps it declared and deploys nothing of it. On by default. */
 	enabled?: boolean
+	/** Where the site's address points. CloudFront when left out. */
+	hosting?: SiteHosting
 	kind: 'site'
 	/**
 	 * The public keys the app reads from `/config.json`, by field:
@@ -465,24 +475,81 @@ export type SiteDeclaration = {
 	publicKeys: Readonly<Record<string, string>>
 	/** Whether this is the sign-in app the API sends people to. */
 	signIn: boolean
+	/**
+	 * The other hosting, kept up to date and out of the address: moving the
+	 * site is then swapping the two, with no moment without it.
+	 */
+	standby?: SiteHosting
 	subdomain: string
 }
 
 export function site(options: {
 	app: string
 	enabled?: boolean
+	hosting?: SiteHosting
 	publicKeys?: Readonly<Record<string, string>>
 	signIn?: boolean
+	standby?: SiteHosting
 	subdomain?: string
 }): SiteDeclaration {
 	return {
 		app: options.app,
 		...enabledFlag(options),
+		...(options.hosting && {
+			hosting: options.hosting,
+		}),
 		kind: 'site',
 		publicKeys: options.publicKeys ?? {},
 		signIn: options.signIn ?? false,
+		...(options.standby && {
+			standby: options.standby,
+		}),
 		subdomain: options.subdomain ?? options.app,
 	}
+}
+
+/** Every hosting a site is published to: the one that answers, then the standby. */
+export function siteHostings(
+	declared: Pick<SiteDeclaration, 'hosting' | 'standby'>,
+): SiteHosting[] {
+	return [
+		declared.hosting ?? 'cloudfront',
+		...(declared.standby
+			? [
+					declared.standby,
+				]
+			: []),
+	]
+}
+
+/** Whether a site of the declaration is published to Cloudflare Pages. */
+export function usesCloudflare(
+	declaration: Pick<InfraDeclaration, 'sites'>,
+): boolean {
+	return Object.values(declaration.sites).some((declared) =>
+		siteHostings(declared).includes('cloudflare'),
+	)
+}
+
+const CLOUDFLARE_ACCOUNT_ID = /^[0-9a-f]{32}$/
+
+/** What is wrong with where a site is served from. */
+function hostingProblems(where: string, entry: SiteDeclaration): string[] {
+	const unknown = siteHostings(entry).filter(
+		(hosting) => !SITE_HOSTINGS.includes(hosting),
+	)
+
+	if (unknown.length > 0) {
+		return [
+			`${where}: expected ${SITE_HOSTINGS.join(' or ')} as hosting and standby, got ${unknown.map((hosting) => JSON.stringify(hosting)).join(', ')}`,
+		]
+	}
+
+	return entry.standby === (entry.hosting ?? 'cloudfront')
+		? [
+				`${where}.standby: ${entry.standby} already serves the site — name the other one, or leave it out`,
+			]
+		: []
 }
 
 const PUBLIC_KEY_FIELD = /^[a-z][A-Za-z0-9]*$/
@@ -935,6 +1002,14 @@ export type InfraDeclaration = {
 	disabledSites?: readonly SiteDeclaration[]
 	/** The same of `pages`: what `enabledInfra` took out. Never written by hand. */
 	disabledPages?: readonly AmplifyDeclaration[]
+	/**
+	 * The Cloudflare account of the sites hosted there. Its API token is not
+	 * here: `up` and `deploy-site` read it from SSM.
+	 */
+	cloudflare?: {
+		/** The account's id, 32 hexadecimal characters. Not a secret. */
+		accountId: string
+	}
 	/**
 	 * The Route 53 public hosted zone of the project's domain. Without it
 	 * every endpoint keeps its AWS address (the API Gateway and CloudFront
@@ -1972,6 +2047,16 @@ export function infraProblems(declaration: unknown): string[] {
 
 	for (const [name, entry] of Object.entries(declared.sites)) {
 		problems.push(...publicKeyProblems(`sites.${name}.publicKeys`, entry))
+		problems.push(...hostingProblems(`sites.${name}`, entry))
+	}
+
+	if (
+		usesCloudflare(declared) &&
+		!CLOUDFLARE_ACCOUNT_ID.test(declared.cloudflare?.accountId ?? '')
+	) {
+		problems.push(
+			"cloudflare: a site is hosted there — declare cloudflare: { accountId }, the 32 characters of the account's dashboard address",
+		)
 	}
 
 	const signIn = Object.entries(declared.sites).filter(

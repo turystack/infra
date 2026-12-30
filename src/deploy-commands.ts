@@ -275,6 +275,58 @@ export function invalidateDistribution(distribution: string): Command {
 	]
 }
 
+/** The branch a Pages project serves at its own address and at the site's host. */
+export const CLOUDFLARE_PRODUCTION_BRANCH = 'main'
+
+/** Cloudflare Pages reads the headers of the files from this one, at the root. */
+export const CLOUDFLARE_HEADERS_FILE = '_headers'
+
+/**
+ * `assets/*` (hashed names) cached for four hours; Pages has the browser ask
+ * again for everything else. Never `immutable`, as in the bucket: Pages
+ * answers an asset it does not have with `index.html`, under this rule too.
+ */
+export const CLOUDFLARE_HEADERS = `/assets/*
+  Cache-Control: public, max-age=14400
+`
+
+/** `/config.json` out of the site's bucket, where `up` writes it. */
+export function siteConfigFromBucket(options: {
+	bucket: string
+	directory: string
+}): Command {
+	return copyToS3(
+		`s3://${options.bucket}/${SITE_CONFIG_FILE}`,
+		`${options.directory}/${SITE_CONFIG_FILE}`,
+	)
+}
+
+/**
+ * A folder as the production deployment of a Pages project, with the
+ * project's own `wrangler`. The account and the token go in its environment.
+ */
+export function uploadToPages(options: {
+	directory: string
+	project: string
+	sha: string
+}): Command {
+	return [
+		'pnpm',
+		'exec',
+		'wrangler',
+		'pages',
+		'deploy',
+		options.directory,
+		'--project-name',
+		options.project,
+		'--branch',
+		CLOUDFLARE_PRODUCTION_BRANCH,
+		'--commit-hash',
+		options.sha,
+		'--commit-dirty=true',
+	]
+}
+
 /** The variables of an Amplify app's branch, as a JSON map. */
 export function amplifyBranchVariables(options: {
 	appId: string

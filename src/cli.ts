@@ -135,6 +135,10 @@ const shell: Shell = {
 
 		return new Promise((resolve, reject) => {
 			const child = spawn(program, args, {
+				env: {
+					...process.env,
+					...options.environment,
+				},
 				stdio: [
 					options.input === undefined ? 'inherit' : 'pipe',
 					options.capture ? 'pipe' : 'inherit',

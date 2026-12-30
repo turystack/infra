@@ -332,6 +332,71 @@ describe('infraProblems', () => {
 		])
 	})
 
+	it('refuses Cloudflare without its account, an unknown hosting, and a standby equal to the hosting', () => {
+		const withConsole = (
+			options: Partial<Parameters<typeof site>[0]>,
+			accountId?: string,
+		) =>
+			infraProblems({
+				...ACME,
+				...(accountId !== undefined && {
+					cloudflare: {
+						accountId,
+					},
+				}),
+				sites: {
+					console: site({
+						app: 'console',
+						...options,
+					}),
+				},
+			})
+		const account = '0'.repeat(32)
+		const missing =
+			"cloudflare: a site is hosted there — declare cloudflare: { accountId }, the 32 characters of the account's dashboard address"
+
+		expect(
+			withConsole({
+				hosting: 'cloudflare',
+			}),
+		).toEqual([
+			missing,
+		])
+		expect(
+			withConsole(
+				{
+					standby: 'cloudflare',
+				},
+				'my-account',
+			),
+		).toEqual([
+			missing,
+		])
+		expect(
+			withConsole(
+				{
+					hosting: 'cloudflare',
+					standby: 'cloudfront',
+				},
+				account,
+			),
+		).toEqual([])
+		expect(
+			withConsole({
+				standby: 'cloudfront',
+			}),
+		).toEqual([
+			'sites.console.standby: cloudfront already serves the site — name the other one, or leave it out',
+		])
+		expect(
+			withConsole({
+				hosting: 'netlify' as 'cloudflare',
+			}),
+		).toEqual([
+			'sites.console: expected cloudfront or cloudflare as hosting and standby, got "netlify"',
+		])
+	})
+
 	it('refuses a public key that takes a shared field, is no environment name, or names a secret', () => {
 		expect(
 			infraProblems({

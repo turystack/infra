@@ -52,6 +52,7 @@ import {
 	type ServiceRuntime,
 	sitePublicKeys,
 	stageUsesHost,
+	usesCloudflare,
 } from './declaration.js'
 import {
 	activeReceiptRuleSet,
@@ -59,6 +60,8 @@ import {
 	amplifyBranchVariables,
 	amplifyJobStatus,
 	apiDockerfile,
+	CLOUDFLARE_HEADERS,
+	CLOUDFLARE_HEADERS_FILE,
 	type Command,
 	callerAccount,
 	certificatesRead,
@@ -86,6 +89,7 @@ import {
 	registerTaskDefinition,
 	rollBackDeployment,
 	runMigrationTask,
+	siteConfigFromBucket,
 	startAmplifyJob,
 	stopAmplifyJob,
 	syncSite,
@@ -94,6 +98,7 @@ import {
 	updateAmplifyBranch,
 	updateFunctionCode,
 	updateService,
+	uploadToPages,
 	waitFunctionUpdated,
 	waitServiceStable,
 	waitTaskStopped,
@@ -110,6 +115,7 @@ import {
 	amplifyGitHubAppInstallUrl,
 	artifactKey,
 	budgetWebhookParameter,
+	CLOUDFLARE_API_TOKEN_KEY,
 	deployHostName,
 	deploymentsKey,
 	deployRoleName,
@@ -138,6 +144,8 @@ export type Shell = {
 		options?: {
 			/** Return stdout instead of streaming it. */
 			capture?: boolean
+			/** Added to the command's environment: a credential, never an argument. */
+			environment?: Readonly<Record<string, string>>
 			/** Written to the command's stdin. */
 			input?: string
 		},
@@ -184,7 +192,8 @@ export type StageStackOutputs = {
 		string,
 		{
 			bucket: string
-			distribution: string
+			distribution?: string
+			pagesProject?: string
 			url: string
 		}
 	>
@@ -274,6 +283,11 @@ export async function upCommand(
 				...declared.secrets,
 				...amplifySettings(declared, declaration),
 			]),
+			...(usesCloudflare(declaration)
+				? [
+						CLOUDFLARE_API_TOKEN_KEY,
+					]
+				: []),
 		]),
 	]
 	const variables = declaration.api?.variables ?? []
@@ -921,7 +935,9 @@ export async function downloadArtifactCommand(
 
 /**
  * A site from the artifact of a commit: synced into its bucket around its
- * `config.json`, then the distribution invalidated.
+ * `config.json`, then the distribution invalidated and, on Cloudflare, the
+ * same files uploaded with that `config.json` — each where the site is
+ * published.
  */
 export async function deploySiteCommand(
 	context: CommandContext,
@@ -948,7 +964,64 @@ export async function deploySiteCommand(
 		await context.shell.run(command)
 	}
 
-	await context.shell.run(invalidateDistribution(site.distribution))
+	if (site.distribution) {
+		await context.shell.run(invalidateDistribution(site.distribution))
+	}
+
+	if (site.pagesProject) {
+		await deployToPages(context, stage, {
+			bucket: site.bucket,
+			directory,
+			project: site.pagesProject,
+			sha: options.sha,
+		})
+	}
+}
+
+/** The site's folder, with its `config.json` and headers, on Cloudflare Pages. */
+async function deployToPages(
+	context: CommandContext,
+	stage: Stage,
+	options: {
+		bucket: string
+		directory: string
+		project: string
+		sha: string
+	},
+): Promise<void> {
+	const { declaration, shell } = context
+	const token = await shell.run(
+		[
+			'aws',
+			'ssm',
+			'get-parameter',
+			'--name',
+			parameterName(stage, declaration.project, CLOUDFLARE_API_TOKEN_KEY),
+			'--with-decryption',
+			'--query',
+			'Parameter.Value',
+			'--output',
+			'text',
+		],
+		{
+			capture: true,
+		},
+	)
+
+	await shell.run(siteConfigFromBucket(options))
+	await writeFile(
+		join(options.directory, CLOUDFLARE_HEADERS_FILE),
+		CLOUDFLARE_HEADERS,
+	)
+	await shell.run(uploadToPages(options), {
+		environment: {
+			CLOUDFLARE_ACCOUNT_ID: required(
+				declaration.cloudflare?.accountId,
+				'cloudflare.accountId',
+			),
+			CLOUDFLARE_API_TOKEN: token.trim(),
+		},
+	})
 }
 
 /**

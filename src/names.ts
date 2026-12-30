@@ -812,3 +812,11 @@ export function stageTags(stage: Stage, project: string) {
 
 export const STAGE_TAG = 'turystack:stage'
 export const PROJECT_TAG = 'turystack:project'
+
+/**
+ * The key of the Cloudflare API token a stage keeps in SSM, as a
+ * SecureString a person writes: what creates the Pages projects and uploads
+ * the sites hosted there. Its one permission is Account › Cloudflare Pages ›
+ * Edit.
+ */
+export const CLOUDFLARE_API_TOKEN_KEY = 'CLOUDFLARE_API_TOKEN'

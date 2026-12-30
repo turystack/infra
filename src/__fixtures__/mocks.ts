@@ -72,6 +72,9 @@ export function mockPulumi(stack: string): Registered[] {
 						extras.domainName = `${args.name}.cloudfront.net`
 						extras.hostedZoneId = 'Z2FDTNDATAQYW2'
 						break
+					case 'cloudflare:index/pagesProject:PagesProject':
+						extras.subdomain = `${args.inputs.name}.pages.dev`
+						break
 					case 'aws:ec2/eip:Eip':
 						extras.publicIp = `203.0.113.${registered.filter((entry) => entry.type === args.type).length}`
 						break

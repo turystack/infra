@@ -746,6 +746,126 @@ describe('the artifacts', () => {
 		expect(commands).toEqual([])
 	})
 
+	it('uploads a site on Cloudflare with its config.json, the token only in the environment', async () => {
+		const { commands, context } = fake(
+			{
+				'aws ssm get-parameter': 'cloudflare-token\n',
+				...ACCOUNT,
+			},
+			{
+				outputs: {
+					...OUTPUTS,
+					sites: {
+						console: {
+							bucket: 'dev-acme-site-console-abcdef',
+							pagesProject: 'dev-acme-site-console',
+							url: 'https://console.example',
+						},
+					},
+				},
+			},
+		)
+		const environments: unknown[] = []
+		const { run } = context.shell
+
+		context.declaration = {
+			...ACME,
+			cloudflare: {
+				accountId: '0'.repeat(32),
+			},
+		}
+		context.shell = {
+			run: (command, options) => {
+				if (command.includes('wrangler')) {
+					environments.push(options?.environment)
+				}
+
+				return run(command, options)
+			},
+		}
+
+		await deploySiteCommand(context, 'dev', {
+			app: 'console',
+			sha: SHA,
+		})
+
+		const directory = /^tar -xzf \S+ -C (\S+)$/.exec(commands[2] ?? '')?.[1]
+
+		expect(commands.slice(-3)).toEqual([
+			'aws ssm get-parameter --name /dev/acme/CLOUDFLARE_API_TOKEN --with-decryption --query Parameter.Value --output text',
+			`aws s3 cp s3://dev-acme-site-console-abcdef/config.json ${directory}/config.json --only-show-errors`,
+			`pnpm exec wrangler pages deploy ${directory} --project-name dev-acme-site-console --branch main --commit-hash ${SHA} --commit-dirty=true`,
+		])
+		expect(commands.join('\n')).not.toContain('cloudfront')
+		expect(commands.join('\n')).not.toContain('cloudflare-token')
+		expect(environments).toEqual([
+			{
+				CLOUDFLARE_ACCOUNT_ID: '0'.repeat(32),
+				CLOUDFLARE_API_TOKEN: 'cloudflare-token',
+			},
+		])
+		expect(readFileSync(join(directory ?? '', '_headers'), 'utf8')).toContain(
+			'/assets/*',
+		)
+	})
+
+	it('publishes a site with a standby to both hostings', async () => {
+		const { commands, context } = fake(ACCOUNT, {
+			outputs: {
+				...OUTPUTS,
+				sites: {
+					console: {
+						bucket: 'dev-acme-site-console-abcdef',
+						distribution: 'E123',
+						pagesProject: 'dev-acme-site-console',
+						url: 'https://console.example',
+					},
+				},
+			},
+		})
+
+		context.declaration = {
+			...ACME,
+			cloudflare: {
+				accountId: '0'.repeat(32),
+			},
+		}
+
+		await deploySiteCommand(context, 'dev', {
+			app: 'console',
+			sha: SHA,
+		})
+
+		const run = commands.join('\n')
+
+		expect(run).toContain('aws cloudfront create-invalidation')
+		expect(run).toContain('wrangler pages deploy')
+	})
+
+	it('refuses up without the Cloudflare token of a site hosted there', async () => {
+		const { context, ups } = fake({
+			'aws ssm get-parameters': JSON.stringify(EVERY_SECRET),
+		})
+
+		context.declaration = {
+			...ACME,
+			cloudflare: {
+				accountId: '0'.repeat(32),
+			},
+			sites: {
+				console: site({
+					app: 'console',
+					hosting: 'cloudflare',
+				}),
+			},
+		}
+
+		await expect(upCommand(context, 'dev', SHA)).rejects.toThrow(
+			'CLOUDFLARE_API_TOKEN',
+		)
+		expect(ups).toEqual([])
+	})
+
 	it('refuses a site the stage does not have', async () => {
 		const { context } = fake(ACCOUNT)
 

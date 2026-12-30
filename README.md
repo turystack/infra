@@ -261,7 +261,7 @@ the stage first, then delete the old ones.
 | `postgres()` | RDS PostgreSQL, private, encrypted, protected and kept on removal; with `runtime: 'host'`, Postgres and PgBouncer on the host (below) | `DATABASE_URL` (SecureString); on the host also `DATABASE_DIRECT_URL` |
 | `redis()` | ElastiCache Valkey/Redis, TLS in transit | `REDIS_URL` (SecureString) |
 | `service()` | ECS Fargate — or, with `runtime: 'host'`, ECS on the host; or, with `'serverless'`, one Lambda per audience and domain (below) — with **no load balancer**: API Gateway HTTP API → VPC Link → Cloud Map (SRV); a migration task definition with the same image; log group; autoscaling when `maximum > minimum` | `API_URL` |
-| `site()` | private S3 bucket (versioned) behind CloudFront with OAC, SPA fallback, `/config.json` (`{ apiBaseUrl, origins, stage }`) | `AUTH_APP_URL` or `<APP>_ORIGIN` |
+| `site()` | private S3 bucket (versioned) behind CloudFront with OAC — or on Cloudflare Pages (below) — SPA fallback, `/config.json` (`{ apiBaseUrl, origins, stage }`) | `AUTH_APP_URL` or `<APP>_ORIGIN` |
 | `amplify()` | the branch (`main` by default) of the stage's Amplify Hosting app — the app is `bootstrap`'s — auto-build off, its secrets read from SSM, the stage's host when the zone exists | `BLUEPRINT_URL` (`BLUEPRINT_AMPLIFY_APP_ID` is `bootstrap`'s); a page of `pages`, `<APP>_URL` and `<APP>_ORIGIN` (`<APP>_AMPLIFY_APP_ID`) |
 | `workers()` | the workers' role and security group | `WORKERS_ROLE_ARN`, `WORKERS_VPC_SUBNETS`, `WORKERS_VPC_SECURITY_GROUPS` |
 | `realtime()` | one AppSync Events API `<stage>-<project>-realtime` with one channel namespace per declared entry (`user` and `chat` by default): IAM publishes, a Lambda authorizer (`<stage>-<project>-realtime-authorizer-fn`, the workers' role and network) lets apps connect and subscribe; needs `workers()` — below | `REALTIME_EVENTS_ENDPOINT`, `REALTIME_EVENTS_REGION`, `REALTIME_EVENTS_WEBSOCKET_ENDPOINT`, `REALTIME_EVENTS_NAMESPACES` |
@@ -287,6 +287,51 @@ export default defineInfra({
 
 The setting is written either way, so taking it out turns it off on the next
 `up`.
+
+### Sites on Cloudflare Pages
+
+A site is served by CloudFront unless it says otherwise:
+
+```ts
+export default defineInfra({
+  // …
+  cloudflare: { accountId: '<the 32 characters of the account>' },
+  sites: {
+    console: site({ app: 'console', hosting: 'cloudflare' }),
+  },
+})
+```
+
+`up` then creates one Pages project per site and stage
+(`<stage>-<project>-site-<app>`), adds the site's host to it and points a CNAME
+of the Route 53 zone at it — the domain never leaves AWS. There is no
+distribution and no certificate. `deploy-site` keeps the files in the site's
+bucket and uploads the same ones, with the `config.json` of that bucket, as the
+project's production deployment. So a change to `/config.json` reaches the site
+on its next `deploy-site`, not on `up`.
+
+What it needs, once:
+
+1. An API token whose one permission is **Account › Cloudflare Pages › Edit**,
+   in SSM for each stage: `aws ssm put-parameter --region <region> --type SecureString --name /<stage>/<project>/CLOUDFLARE_API_TOKEN --value '<token>'`.
+   `up` refuses to run without it.
+2. `wrangler` in the project's `devDependencies`: `deploy-site` runs it.
+
+**Moving a site.** Changing `hosting` alone leaves the address without the site
+for some minutes: `up` moves it before `deploy-site` fills the new place. To
+avoid that, first publish to both, then swap:
+
+```ts
+site({ app: 'console', hosting: 'cloudflare', standby: 'cloudfront' }) // both ready, Cloudflare answers
+site({ app: 'console', hosting: 'cloudfront', standby: 'cloudflare' }) // both ready, CloudFront answers
+```
+
+Towards CloudFront the certificate is ready before the swap. Towards Cloudflare
+it is issued only once the CNAME points there, so the first minutes may refuse
+HTTPS. Drop `standby` when the move is settled.
+
+Pages answers a missing asset with `index.html`, so hashed assets are cached for
+four hours there, not for a year.
 
 ### The variables the API gets
 
