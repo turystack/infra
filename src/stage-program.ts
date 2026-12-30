@@ -2182,6 +2182,9 @@ function apiStack(context: {
 						context.architecture === 'arm64' ? 'ARM64' : 'X86_64',
 					operatingSystemFamily: 'LINUX',
 				},
+				// A replaced revision stays registered, as `deploy-api`'s do: IAM
+				// cannot scope ecs:DeregisterTaskDefinition to the stage.
+				skipDestroy: true,
 				taskRoleArn: (oneOffTask.role ?? task).arn,
 			},
 			opts,

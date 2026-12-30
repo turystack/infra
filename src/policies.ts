@@ -904,7 +904,6 @@ function deployStatements(context: PolicyContext): PolicyStatement[] {
 		},
 		{
 			Action: [
-				'ecs:DeregisterTaskDefinition',
 				'ecs:RegisterTaskDefinition',
 				'ecs:TagResource',
 			],

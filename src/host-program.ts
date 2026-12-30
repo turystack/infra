@@ -1015,6 +1015,7 @@ function hostDatabase(context: {
 				cpuArchitecture: 'ARM64',
 				operatingSystemFamily: 'LINUX',
 			},
+			skipDestroy: true,
 			volumes: [
 				{
 					hostPath: HOST_POSTGRES_FOLDER,
@@ -1060,6 +1061,7 @@ function hostDatabase(context: {
 				cpuArchitecture: 'ARM64',
 				operatingSystemFamily: 'LINUX',
 			},
+			skipDestroy: true,
 		},
 		opts,
 	)

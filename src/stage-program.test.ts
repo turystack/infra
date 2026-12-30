@@ -98,6 +98,26 @@ describe('stageProgram', {
 		}
 	})
 
+	it('keeps a replaced task revision registered, on Fargate and on the host', async () => {
+		for (const declaration of [
+			ACME,
+			ACME_HOST,
+		]) {
+			const { registered } = await deploy('prd', declaration)
+			const definitions = ofType(
+				registered,
+				'aws:ecs/taskDefinition:TaskDefinition',
+			)
+
+			expect(definitions.length).toBeGreaterThan(1)
+			expect(
+				definitions.filter(
+					(definition) => definition.inputs.skipDestroy !== true,
+				),
+			).toEqual([])
+		}
+	})
+
 	it('turns Container Insights on only where the declaration asks for it', async () => {
 		const settingsOf = async (declaration: InfraDeclaration) => {
 			const { registered } = await deploy('dev', declaration)
