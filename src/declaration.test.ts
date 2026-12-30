@@ -332,18 +332,10 @@ describe('infraProblems', () => {
 		])
 	})
 
-	it('refuses Cloudflare without its account, an unknown hosting, and a standby equal to the hosting', () => {
-		const withConsole = (
-			options: Partial<Parameters<typeof site>[0]>,
-			accountId?: string,
-		) =>
+	it('refuses an unknown hosting, and a standby equal to the hosting', () => {
+		const withConsole = (options: Partial<Parameters<typeof site>[0]>) =>
 			infraProblems({
 				...ACME,
-				...(accountId !== undefined && {
-					cloudflare: {
-						accountId,
-					},
-				}),
 				sites: {
 					console: site({
 						app: 'console',
@@ -351,35 +343,12 @@ describe('infraProblems', () => {
 					}),
 				},
 			})
-		const account = '0'.repeat(32)
-		const missing =
-			"cloudflare: a site is hosted there — declare cloudflare: { accountId }, the 32 characters of the account's dashboard address"
 
 		expect(
 			withConsole({
 				hosting: 'cloudflare',
+				standby: 'cloudfront',
 			}),
-		).toEqual([
-			missing,
-		])
-		expect(
-			withConsole(
-				{
-					standby: 'cloudflare',
-				},
-				'my-account',
-			),
-		).toEqual([
-			missing,
-		])
-		expect(
-			withConsole(
-				{
-					hosting: 'cloudflare',
-					standby: 'cloudfront',
-				},
-				account,
-			),
 		).toEqual([])
 		expect(
 			withConsole({

@@ -675,14 +675,10 @@ describe('stageProgram', {
 	})
 
 	describe('a site on Cloudflare Pages', () => {
-		const cloudflare = {
-			accountId: '0'.repeat(32),
-		}
 		const withConsole = (
 			options: Partial<Parameters<typeof site>[0]>,
 		): InfraDeclaration => ({
 			...ACME,
-			cloudflare,
 			domain: {
 				zone: 'acme.com',
 			},
@@ -713,7 +709,7 @@ describe('stageProgram', {
 				ofType(registered, 'cloudflare:index/pagesProject:PagesProject')[0]
 					?.inputs,
 			).toMatchObject({
-				...cloudflare,
+				accountId: 'value-of-/prd/acme/CLOUDFLARE_ACCOUNT_ID',
 				name: 'prd-acme-site-console',
 				productionBranch: 'main',
 			})

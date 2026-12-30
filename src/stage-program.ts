@@ -35,6 +35,7 @@ import { CLOUDFLARE_PRODUCTION_BRANCH } from './deploy-commands.js'
 import { type HostOutputs, hostStack, VPC_CIDR } from './host-program.js'
 import {
 	busName,
+	CLOUDFLARE_ACCOUNT_ID_KEY,
 	CLOUDFLARE_API_TOKEN_KEY,
 	dynamodbMigrationRoleName,
 	EMAIL_DMARC_POLICY,
@@ -1156,18 +1157,23 @@ export function stageProgram(
 			...realtimeOutputs,
 		}
 
-		const cloudflareProvider = usesCloudflare(declaration)
-			? new cloudflare.Provider(name('cloudflare'), {
-					apiToken: pulumi.secret(
-						aws.ssm.getParameterOutput(
-							{
-								name: parameterName(stage, project, CLOUDFLARE_API_TOKEN_KEY),
-								withDecryption: true,
-							},
-							opts,
-						).value,
-					),
-				})
+		const cloudflareParameter = (key: string) =>
+			aws.ssm.getParameterOutput(
+				{
+					name: parameterName(stage, project, key),
+					withDecryption: true,
+				},
+				opts,
+			).value
+		const cloudflareAccount = usesCloudflare(declaration)
+			? {
+					accountId: cloudflareParameter(CLOUDFLARE_ACCOUNT_ID_KEY),
+					provider: new cloudflare.Provider(name('cloudflare'), {
+						apiToken: pulumi.secret(
+							cloudflareParameter(CLOUDFLARE_API_TOKEN_KEY),
+						),
+					}),
+				}
 			: undefined
 
 		// Sites: a private bucket with the files and /config.json, served by
@@ -1323,12 +1329,11 @@ export function stageProgram(
 				? cloudfront()
 				: undefined
 			const pages =
-				hostings.includes('cloudflare') && cloudflareProvider
+				hostings.includes('cloudflare') && cloudflareAccount
 					? cloudflarePages({
-							accountId: declaration.cloudflare?.accountId ?? '',
+							...cloudflareAccount,
 							host,
 							name: site,
-							provider: cloudflareProvider,
 						})
 					: undefined
 			const served =
@@ -1602,7 +1607,7 @@ export function stageProgram(
  * record that arrives first answers 522.
  */
 function cloudflarePages(options: {
-	accountId: string
+	accountId: pulumi.Input<string>
 	host: string | undefined
 	name: string
 	provider: cloudflare.Provider

@@ -749,7 +749,10 @@ describe('the artifacts', () => {
 	it('uploads a site on Cloudflare with its config.json, the token only in the environment', async () => {
 		const { commands, context } = fake(
 			{
-				'aws ssm get-parameter': 'cloudflare-token\n',
+				'aws ssm get-parameter --name /dev/acme/CLOUDFLARE_ACCOUNT_ID':
+					'account\n',
+				'aws ssm get-parameter --name /dev/acme/CLOUDFLARE_API_TOKEN':
+					'cloudflare-token\n',
 				...ACCOUNT,
 			},
 			{
@@ -768,12 +771,6 @@ describe('the artifacts', () => {
 		const environments: unknown[] = []
 		const { run } = context.shell
 
-		context.declaration = {
-			...ACME,
-			cloudflare: {
-				accountId: '0'.repeat(32),
-			},
-		}
 		context.shell = {
 			run: (command, options) => {
 				if (command.includes('wrangler')) {
@@ -791,7 +788,8 @@ describe('the artifacts', () => {
 
 		const directory = /^tar -xzf \S+ -C (\S+)$/.exec(commands[2] ?? '')?.[1]
 
-		expect(commands.slice(-3)).toEqual([
+		expect(commands.slice(-4)).toEqual([
+			'aws ssm get-parameter --name /dev/acme/CLOUDFLARE_ACCOUNT_ID --with-decryption --query Parameter.Value --output text',
 			'aws ssm get-parameter --name /dev/acme/CLOUDFLARE_API_TOKEN --with-decryption --query Parameter.Value --output text',
 			`aws s3 cp s3://dev-acme-site-console-abcdef/config.json ${directory}/config.json --only-show-errors`,
 			`pnpm exec wrangler pages deploy ${directory} --project-name dev-acme-site-console --branch main --commit-hash ${SHA} --commit-dirty=true`,
@@ -800,7 +798,7 @@ describe('the artifacts', () => {
 		expect(commands.join('\n')).not.toContain('cloudflare-token')
 		expect(environments).toEqual([
 			{
-				CLOUDFLARE_ACCOUNT_ID: '0'.repeat(32),
+				CLOUDFLARE_ACCOUNT_ID: 'account',
 				CLOUDFLARE_API_TOKEN: 'cloudflare-token',
 			},
 		])
@@ -824,13 +822,6 @@ describe('the artifacts', () => {
 			},
 		})
 
-		context.declaration = {
-			...ACME,
-			cloudflare: {
-				accountId: '0'.repeat(32),
-			},
-		}
-
 		await deploySiteCommand(context, 'dev', {
 			app: 'console',
 			sha: SHA,
@@ -842,16 +833,13 @@ describe('the artifacts', () => {
 		expect(run).toContain('wrangler pages deploy')
 	})
 
-	it('refuses up without the Cloudflare token of a site hosted there', async () => {
+	it('refuses up without the Cloudflare account and token of a site hosted there', async () => {
 		const { context, ups } = fake({
 			'aws ssm get-parameters': JSON.stringify(EVERY_SECRET),
 		})
 
 		context.declaration = {
 			...ACME,
-			cloudflare: {
-				accountId: '0'.repeat(32),
-			},
 			sites: {
 				console: site({
 					app: 'console',

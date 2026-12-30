@@ -115,6 +115,7 @@ import {
 	amplifyGitHubAppInstallUrl,
 	artifactKey,
 	budgetWebhookParameter,
+	CLOUDFLARE_ACCOUNT_ID_KEY,
 	CLOUDFLARE_API_TOKEN_KEY,
 	deployHostName,
 	deploymentsKey,
@@ -285,6 +286,7 @@ export async function upCommand(
 			]),
 			...(usesCloudflare(declaration)
 				? [
+						CLOUDFLARE_ACCOUNT_ID_KEY,
 						CLOUDFLARE_API_TOKEN_KEY,
 					]
 				: []),
@@ -990,23 +992,31 @@ async function deployToPages(
 	},
 ): Promise<void> {
 	const { declaration, shell } = context
-	const token = await shell.run(
-		[
-			'aws',
-			'ssm',
-			'get-parameter',
-			'--name',
-			parameterName(stage, declaration.project, CLOUDFLARE_API_TOKEN_KEY),
-			'--with-decryption',
-			'--query',
-			'Parameter.Value',
-			'--output',
-			'text',
-		],
-		{
-			capture: true,
-		},
-	)
+	const parameter = async (key: string): Promise<string> => {
+		const value = await shell.run(
+			[
+				'aws',
+				'ssm',
+				'get-parameter',
+				'--name',
+				parameterName(stage, declaration.project, key),
+				'--with-decryption',
+				'--query',
+				'Parameter.Value',
+				'--output',
+				'text',
+			],
+			{
+				capture: true,
+			},
+		)
+
+		return value.trim()
+	}
+	const environment = {
+		CLOUDFLARE_ACCOUNT_ID: await parameter(CLOUDFLARE_ACCOUNT_ID_KEY),
+		CLOUDFLARE_API_TOKEN: await parameter(CLOUDFLARE_API_TOKEN_KEY),
+	}
 
 	await shell.run(siteConfigFromBucket(options))
 	await writeFile(
@@ -1014,13 +1024,7 @@ async function deployToPages(
 		CLOUDFLARE_HEADERS,
 	)
 	await shell.run(uploadToPages(options), {
-		environment: {
-			CLOUDFLARE_ACCOUNT_ID: required(
-				declaration.cloudflare?.accountId,
-				'cloudflare.accountId',
-			),
-			CLOUDFLARE_API_TOKEN: token.trim(),
-		},
+		environment,
 	})
 }
 

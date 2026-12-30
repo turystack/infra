@@ -531,8 +531,6 @@ export function usesCloudflare(
 	)
 }
 
-const CLOUDFLARE_ACCOUNT_ID = /^[0-9a-f]{32}$/
-
 /** What is wrong with where a site is served from. */
 function hostingProblems(where: string, entry: SiteDeclaration): string[] {
 	const unknown = siteHostings(entry).filter(
@@ -1002,14 +1000,6 @@ export type InfraDeclaration = {
 	disabledSites?: readonly SiteDeclaration[]
 	/** The same of `pages`: what `enabledInfra` took out. Never written by hand. */
 	disabledPages?: readonly AmplifyDeclaration[]
-	/**
-	 * The Cloudflare account of the sites hosted there. Its API token is not
-	 * here: `up` and `deploy-site` read it from SSM.
-	 */
-	cloudflare?: {
-		/** The account's id, 32 hexadecimal characters. Not a secret. */
-		accountId: string
-	}
 	/**
 	 * The Route 53 public hosted zone of the project's domain. Without it
 	 * every endpoint keeps its AWS address (the API Gateway and CloudFront
@@ -2048,15 +2038,6 @@ export function infraProblems(declaration: unknown): string[] {
 	for (const [name, entry] of Object.entries(declared.sites)) {
 		problems.push(...publicKeyProblems(`sites.${name}.publicKeys`, entry))
 		problems.push(...hostingProblems(`sites.${name}`, entry))
-	}
-
-	if (
-		usesCloudflare(declared) &&
-		!CLOUDFLARE_ACCOUNT_ID.test(declared.cloudflare?.accountId ?? '')
-	) {
-		problems.push(
-			"cloudflare: a site is hosted there — declare cloudflare: { accountId }, the 32 characters of the account's dashboard address",
-		)
 	}
 
 	const signIn = Object.entries(declared.sites).filter(

@@ -295,7 +295,6 @@ A site is served by CloudFront unless it says otherwise:
 ```ts
 export default defineInfra({
   // …
-  cloudflare: { accountId: '<the 32 characters of the account>' },
   sites: {
     console: site({ app: 'console', hosting: 'cloudflare' }),
   },
@@ -314,8 +313,10 @@ What it needs, once:
 
 1. An API token whose one permission is **Account › Cloudflare Pages › Edit**,
    in SSM for each stage: `aws ssm put-parameter --region <region> --type SecureString --name /<stage>/<project>/CLOUDFLARE_API_TOKEN --value '<token>'`.
-   `up` refuses to run without it.
-2. `wrangler` in the project's `devDependencies`: `deploy-site` runs it.
+2. The account's id, the 32 characters in its dashboard address, beside it:
+   `aws ssm put-parameter --region <region> --type String --name /<stage>/<project>/CLOUDFLARE_ACCOUNT_ID --value <id>`.
+   `up` refuses to run without the two.
+3. `wrangler` in the project's `devDependencies`: `deploy-site` runs it.
 
 **Moving a site.** Changing `hosting` alone leaves the address without the site
 for some minutes: `up` moves it before `deploy-site` fills the new place. To
