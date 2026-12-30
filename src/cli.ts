@@ -36,6 +36,7 @@ import {
 	previousCommand,
 	recordCommand,
 	type Shell,
+	seedCommand,
 	upCommand,
 	uploadArtifactCommand,
 } from './commands.js'
@@ -94,6 +95,7 @@ default. bootstrap and check are the project's; artifact and image, a commit's.
                                   the /config.json the infra writes for a site
   migrate [postgres|dynamodb]     run the migration task and wait for it; every one
                                   the stage has when none is named
+  seed                            run the seed task and wait for it
   deploy-api --image <sha>        move the API to a commit's image — or functions —
                                   and wait for /health
   deploy-site --app <name> --sha <sha>
@@ -544,6 +546,10 @@ async function main(): Promise<number> {
 				stage,
 				positionals[1] === undefined ? undefined : migrationOf(positionals[1]),
 			)
+
+			return 0
+		case 'seed':
+			await seedCommand(context, stage)
 
 			return 0
 		case 'deploy-api':

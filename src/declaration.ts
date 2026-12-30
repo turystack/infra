@@ -298,6 +298,12 @@ export type ServiceDeclaration = {
 	port: number
 	runtime: PerStage<ServiceRuntime>
 	/**
+	 * The platform's own records, written after the migration and before the
+	 * API moves, in every deploy: a one-off task as the migration is. The
+	 * command must be idempotent, and run from the image, which holds no `src`.
+	 */
+	seed?: string
+	/**
 	 * How long the API drains the requests it has after SIGTERM
 	 * (`SHUTDOWN_TIMEOUT_MILLISECONDS` of `@turystack/nestjs-server`, handed to
 	 * the container). The task's stop timeout is derived from it.
@@ -408,6 +414,7 @@ export function service(options: {
 	migrate: ServiceMigrations | string
 	port?: number
 	runtime?: PerStage<ServiceRuntime>
+	seed?: string
 	shutdownTimeoutMilliseconds?: number
 	subdomain?: string
 }): ServiceDeclaration {
@@ -439,6 +446,11 @@ export function service(options: {
 		migrate: options.migrate,
 		port: options.port ?? 3000,
 		runtime,
+		...(options.seed === undefined
+			? {}
+			: {
+					seed: options.seed,
+				}),
 		// nestjs-server's default.
 		shutdownTimeoutMilliseconds: options.shutdownTimeoutMilliseconds ?? 25_000,
 		subdomain: options.subdomain ?? options.app,
@@ -2204,6 +2216,12 @@ export function infraProblems(declaration: unknown): string[] {
 
 	if (api) {
 		problems.push(...migrationProblems(api))
+
+		if (api.seed !== undefined && api.seed.trim() === '') {
+			problems.push(
+				"api.seed: expected a command, such as 'pnpm -w run database:seed', or no seed at all",
+			)
+		}
 
 		const counts = stages.map((stage) => forStage(api.count, stage))
 

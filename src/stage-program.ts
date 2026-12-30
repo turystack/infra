@@ -105,6 +105,7 @@ export type StageOutputs = {
 	dynamodbMigrationTaskFamily?: pulumi.Output<string>
 	egressIps: pulumi.Output<string>
 	migrationTaskFamily?: pulumi.Output<string>
+	seedTaskFamily?: pulumi.Output<string>
 	/** Each page's Amplify app, by the page's key: what `deploy-page` builds. */
 	pages?: Record<string, AmplifyBranchOutputs>
 	privateSubnets: pulumi.Output<string[]>
@@ -2437,6 +2438,21 @@ function apiStack(context: {
 		'-c',
 		typeof api.migrate === 'string' ? api.migrate : api.migrate.postgres,
 	])
+
+	if (api.seed) {
+		context.outputs.seedTaskFamily = definition(
+			name('seed'),
+			[
+				'sh',
+				'-c',
+				api.seed,
+			],
+			{
+				logPrefix: 'seed',
+			},
+		).family
+	}
+
 	const tablesMigration = dynamodbMigration({
 		api,
 	})

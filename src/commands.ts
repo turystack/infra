@@ -181,6 +181,7 @@ export type StageStackOutputs = {
 	cluster?: string
 	dynamodbMigrationTaskFamily?: string
 	migrationTaskFamily?: string
+	seedTaskFamily?: string
 	pages?: Record<
 		string,
 		{
@@ -729,7 +730,7 @@ export async function migrateCommand(
 	const outputs = await context.engine.outputs(stage)
 
 	if (migration) {
-		await runMigration(
+		await runOneOffTask(
 			context,
 			outputs,
 			MIGRATION_TASKS[migration].family,
@@ -739,7 +740,7 @@ export async function migrateCommand(
 		return
 	}
 
-	await runMigration(
+	await runOneOffTask(
 		context,
 		outputs,
 		'migrationTaskFamily',
@@ -749,7 +750,7 @@ export async function migrateCommand(
 	)
 
 	if (outputs.dynamodbMigrationTaskFamily) {
-		await runMigration(
+		await runOneOffTask(
 			context,
 			outputs,
 			MIGRATION_TASKS.dynamodb.family,
@@ -758,10 +759,29 @@ export async function migrateCommand(
 	}
 }
 
-async function runMigration(
+/**
+ * The platform's own records, after the migration: one task with the API's
+ * image; fails with the task's exit code.
+ */
+export async function seedCommand(
+	context: CommandContext,
+	stage: Stage,
+): Promise<void> {
+	await runOneOffTask(
+		context,
+		await context.engine.outputs(stage),
+		'seedTaskFamily',
+		'the seed',
+	)
+}
+
+async function runOneOffTask(
 	context: CommandContext,
 	outputs: StageStackOutputs,
-	familyOutput: 'dynamodbMigrationTaskFamily' | 'migrationTaskFamily',
+	familyOutput:
+		| 'dynamodbMigrationTaskFamily'
+		| 'migrationTaskFamily'
+		| 'seedTaskFamily',
 	title: string,
 ): Promise<void> {
 	const cluster = required(outputs.cluster, 'cluster')
@@ -789,7 +809,9 @@ async function runMigration(
 		)
 	).trim()
 
-	context.log(`migration task ${task}`)
+	context.log(
+		`${familyOutput === 'seedTaskFamily' ? 'seed' : 'migration'} task ${task}`,
+	)
 	await context.shell.run(
 		waitTaskStopped({
 			cluster,

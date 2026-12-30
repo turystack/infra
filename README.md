@@ -943,6 +943,30 @@ stage's others, and deletes none. The API's role gains nothing. Without
 - `migrate` waits up to 10 minutes (the AWS CLI's `tasks-stopped`). An index
   added to a large table may take longer: create it before the deploy.
 
+### Seed
+
+What the platform itself needs in the database — roles, permissions, plans —
+goes in `seed`, a command that runs after the migration and before the API
+moves, in every deploy:
+
+```ts
+api: service({
+  app: 'api',
+  migrate: 'pnpm -w run database:migrate',
+  seed: 'pnpm -w run database:seed',
+}),
+```
+
+It is a task of its own, `<stage>-<project>-seed`, with the API's image,
+variables and role, and a job of the deploy, **Database Seed**
+(`@turystack/pipeline`). A seed that fails stops the deploy with the previous
+API still serving. Without `seed` there is no such task or job.
+
+- It runs in every deploy, so it must be idempotent.
+- The image holds no `src` and no `devDependencies`: the script runs the
+  compiled file (`node dist/database/seed.js`), not `tsx`.
+- `prd` runs it too: test data does not belong in it.
+
 ### The API as functions (`runtime: 'serverless'`)
 
 ```ts
@@ -1491,6 +1515,7 @@ turystack-infra drift --stage stg                  # exit 1 when the stage drift
 turystack-infra outputs --stage dev
 turystack-infra config-json --stage dev --app console [--out dir]
 turystack-infra migrate [postgres|dynamodb] --stage dev  # one migration, or every one
+turystack-infra seed --stage dev                   # the platform's own records, after the migration
 turystack-infra deploy-api --stage dev --image <sha>  # the tasks, or every function
 turystack-infra deploy-site --stage dev --app console --sha <sha>
 turystack-infra deploy-blueprint --stage dev --sha <sha>  # Amplify builds that commit

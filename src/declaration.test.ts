@@ -119,6 +119,24 @@ describe('infraProblems', () => {
 		expect(infraProblems(ACME)).toEqual([])
 	})
 
+	it('takes a seed command, or none, and refuses an empty one', () => {
+		const withSeed = (seed?: string) =>
+			infraProblems({
+				...ACME,
+				api: service({
+					app: 'api',
+					migrate: 'pnpm database:migrate',
+					seed,
+				}),
+			})
+
+		expect(withSeed()).toEqual([])
+		expect(withSeed('pnpm -w run database:seed')).toEqual([])
+		expect(withSeed(' ')).toEqual([
+			"api.seed: expected a command, such as 'pnpm -w run database:seed', or no seed at all",
+		])
+	})
+
 	it('takes one migration command, or one for each database, and refuses a table with another owner', () => {
 		const withMigrate = (migrate: unknown) =>
 			infraProblems({

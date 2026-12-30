@@ -535,6 +535,52 @@ describe('stageProgram', {
 		expect(container?.portMappings).toEqual([])
 	})
 
+	it('seeds in a task of its own with the same image, only when the API declares it', async () => {
+		const familiesOf = (
+			registered: Awaited<ReturnType<typeof deploy>>['registered'],
+		) =>
+			ofType(registered, 'aws:ecs/taskDefinition:TaskDefinition').map(
+				(entry) => entry.inputs.family,
+			)
+		const { outputs, registered } = await deploy('dev', {
+			...ACME,
+			api: service({
+				app: 'api',
+				migrate: 'pnpm database:migrate',
+				seed: 'pnpm database:seed',
+			}),
+		})
+		const seed = ofType(
+			registered,
+			'aws:ecs/taskDefinition:TaskDefinition',
+		).find((entry) => entry.inputs.family === 'dev-acme-seed')
+		const [container] = JSON.parse(
+			String(seed?.inputs.containerDefinitions),
+		) as {
+			command: string[]
+			image: string
+			logConfiguration: {
+				options: Record<string, string>
+			}
+		}[]
+
+		expect(container?.command).toEqual([
+			'sh',
+			'-c',
+			'pnpm database:seed',
+		])
+		expect(container?.image).toContain('acme-api:abc123')
+		expect(container?.logConfiguration.options['awslogs-stream-prefix']).toBe(
+			'seed',
+		)
+		expect(await resolvedValue(outputs.seedTaskFamily)).toBe('dev-acme-seed')
+
+		const without = await deploy('dev')
+
+		expect(familiesOf(without.registered)).not.toContain('dev-acme-seed')
+		expect(without.outputs.seedTaskFamily).toBeUndefined()
+	})
+
 	it('syncs the DynamoDB tables in a task of its own, whose role alone creates them and no other', async () => {
 		const { outputs, registered } = await deploy('dev', {
 			...ACME,

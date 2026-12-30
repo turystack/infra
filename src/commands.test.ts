@@ -36,6 +36,7 @@ import {
 	previousCommand,
 	recordCommand,
 	type StageStackOutputs,
+	seedCommand,
 	upCommand,
 	uploadArtifactCommand,
 	waitForHealth,
@@ -514,6 +515,51 @@ describe('upCommand on the host', () => {
 		expect(commands).toContain(
 			'aws iam list-attached-role-policies --role-name prd-acme-deploy --query AttachedPolicies[].PolicyName --output text',
 		)
+	})
+})
+
+describe('seedCommand', () => {
+	const SEEDED = {
+		outputs: {
+			...OUTPUTS,
+			seedTaskFamily: 'dev-acme-seed',
+		},
+	}
+
+	it("runs the stage's seed task, waits for it, and passes on exit 0", async () => {
+		const { commands, context } = fake(
+			{
+				'aws ecs describe-tasks': '0\n',
+				'aws ecs run-task': 'arn:task/1\n',
+			},
+			SEEDED,
+		)
+
+		await seedCommand(context, 'dev')
+
+		expect(commands).toHaveLength(3)
+		expect(commands[0]).toContain('--task-definition dev-acme-seed ')
+	})
+
+	it('fails with the exit code of a failed seed', async () => {
+		const { context } = fake(
+			{
+				'aws ecs describe-tasks': '1\n',
+				'aws ecs run-task': 'arn:task/1\n',
+			},
+			SEEDED,
+		)
+
+		await expect(seedCommand(context, 'dev')).rejects.toThrow(
+			'the seed exited 1',
+		)
+	})
+
+	it('refuses a stage whose API declares no seed', async () => {
+		const { commands, context } = fake()
+
+		await expect(seedCommand(context, 'dev')).rejects.toThrow('seedTaskFamily')
+		expect(commands).toEqual([])
 	})
 })
 
