@@ -1322,6 +1322,7 @@ function deployStatements(context: PolicyContext): PolicyStatement[] {
 			{
 				// A domain association takes no tags: its app's id scopes it.
 				Action: [
+					'amplify:CreateDomainAssociation',
 					'amplify:DeleteDomainAssociation',
 					'amplify:GetDomainAssociation',
 					'amplify:UpdateDomainAssociation',

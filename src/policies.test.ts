@@ -386,6 +386,24 @@ describe('deployPolicy', () => {
 		})
 	})
 
+	it("creates and keeps the domain of the stage's own app, which takes no tag to be scoped by", () => {
+		expect(
+			deployDocuments('stg').Statement.find(
+				(statement) => statement.Sid === 'BlueprintDomain',
+			),
+		).toEqual({
+			Action: [
+				'amplify:CreateDomainAssociation',
+				'amplify:DeleteDomainAssociation',
+				'amplify:GetDomainAssociation',
+				'amplify:UpdateDomainAssociation',
+			],
+			Effect: 'Allow',
+			Resource: `arn:aws:amplify:us-east-1:123456789012:apps/${BLUEPRINT_APPS.stg}/domains/*`,
+			Sid: 'BlueprintDomain',
+		})
+	})
+
 	it("reads Amplify only through the stage's tag: a branch's variables are the blueprint's secrets", () => {
 		for (const stage of STAGES) {
 			for (const statement of allowing(policy(stage))) {
