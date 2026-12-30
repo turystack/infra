@@ -859,11 +859,28 @@ export function apiStartCommand(deregistrationDelaySeconds: number): string[] {
 	]
 }
 
+/** What a package needs to build, and nothing at run time. */
+const BUILD_ONLY = [
+	'src',
+	'e2e',
+	'test',
+	'tests',
+	'openapi',
+	'README.md',
+	'.gitignore',
+	'biome.json*',
+	'tsconfig*.json',
+	'vitest*',
+	'openapi-sdk.config.*',
+].join(' ')
+
 /**
- * The API's image, built once per commit from the whole repository — the
- * migration runs from it too — and run with the API's start command. It is
- * written by the library, not kept in the project: every Turystack API is
- * packaged the same way.
+ * The API's image, built once per commit and run with the API's start command.
+ * It carries the API, the workspace packages it depends on, compiled, and their
+ * production dependencies: no other app, source or development tool. The
+ * migration runs from it too, so its tool is a production dependency of the
+ * package that migrates. Written by the library, not kept in the project: every
+ * Turystack API is packaged the same way.
  */
 export function apiDockerfile(options: {
 	app: string
@@ -871,18 +888,32 @@ export function apiDockerfile(options: {
 	node: string
 	port: number
 }): string {
+	const api = `--filter "{./apps/${options.app}}..."`
+
 	return [
 		`FROM node:${options.node}-slim AS build`,
 		'RUN corepack enable',
 		'WORKDIR /repository',
 		'COPY . .',
-		'RUN pnpm install --frozen-lockfile',
-		`RUN pnpm --filter "./domains/*" --filter "./packages/*" --filter "./apps/${options.app}" run --if-present build`,
+		`RUN pnpm install --frozen-lockfile ${api}`,
+		`RUN pnpm ${api} run --if-present build`,
+		'RUN find . -name node_modules -type d -prune -exec rm -rf {} + \\',
+		` && pnpm install --prod --offline --frozen-lockfile ${api}`,
+		'RUN mkdir /release \\',
+		' && cp -a package.json pnpm-workspace.yaml pnpm-lock.yaml node_modules /release/ \\',
+		` && for folder in $(pnpm ${api} list --depth -1 --parseable); do \\`,
+		// biome-ignore lint/suspicious/noTemplateCurlyInString: a shell expansion
+		'      target="/release/${folder#/repository/}" \\',
+		'      && mkdir -p "$target" && cp -a "$folder/." "$target/" \\',
+		`      && ( cd "$target" && rm -rf ${BUILD_ONLY} ) || exit 1; \\`,
+		'    done',
 		'',
 		`FROM node:${options.node}-slim`,
 		'RUN corepack enable',
 		'WORKDIR /repository',
-		'COPY --from=build /repository /repository',
+		'COPY --from=build /release .',
+		// The migration calls pnpm: it is in the image, not downloaded by the task.
+		'RUN pnpm --version',
 		'ENV NODE_ENV=production',
 		`WORKDIR /repository/apps/${options.app}`,
 		`EXPOSE ${options.port}`,

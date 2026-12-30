@@ -853,6 +853,9 @@ creates and updates the `tables` named, reads the names and tags of the
 stage's others, and deletes none. The API's role gains nothing. Without
 `dynamodb` there is no such task, role or step.
 
+- The image carries production dependencies only: the tool that migrates
+  (`drizzle-kit`) is one of `dependencies` in the package that migrates, not
+  one of its `devDependencies`, and the API depends on that package.
 - A change that would lose data is refused by the sync: it takes a script of
   its own, run alongside the deploy.
 - The workers' table, `<stage>-<project>-idempotency-table`, belongs to
