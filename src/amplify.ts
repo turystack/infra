@@ -228,7 +228,7 @@ export function amplifyBuildSpec(piece: AmplifyPiece): string {
 		'            - pnpm install --frozen-lockfile',
 		'        build:',
 		'          commands:',
-		`            - pnpm --filter "./${root}..." run --if-present build`,
+		`            - pnpm --filter "{./${root}}..." run --if-present build`,
 		'      artifacts:',
 		`        baseDirectory: ${root}/.next`,
 		'        files:',

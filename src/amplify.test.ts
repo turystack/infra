@@ -149,7 +149,7 @@ describe('blueprintBuildSpec', () => {
 			'pnpm install --frozen-lockfile',
 		])
 		expect(phase(spec, 'build')).toEqual([
-			'pnpm --filter "./apps/blueprint..." run --if-present build',
+			'pnpm --filter "{./apps/blueprint}..." run --if-present build',
 		])
 		// The spec names no secret: the branch's BLUEPRINT_SECRETS does.
 		expect(spec).not.toContain('BLUEPRINT_PASSWORD')
@@ -164,7 +164,7 @@ describe('blueprintBuildSpec', () => {
 		expect(spec).toContain('  - appRoot: blueprint\n')
 		expect(spec).toContain('        baseDirectory: blueprint/.next\n')
 		expect(phase(spec, 'build')).toEqual([
-			'pnpm --filter "./blueprint..." run --if-present build',
+			'pnpm --filter "{./blueprint}..." run --if-present build',
 		])
 	})
 
