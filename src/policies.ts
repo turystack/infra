@@ -374,13 +374,17 @@ function arn(
 	return `arn:aws:${service}:${context.region}:${context.account}:${resource}`
 }
 
-/** The Pulumi state objects of one stack: what it reads, writes and locks. */
+/**
+ * The Pulumi state objects of one stack: what it reads, writes and locks. An S3
+ * backend names a lock after the stack's full name, `organization/<project>/<stack>`,
+ * and its other objects after the project and the stack alone.
+ */
 function stateObjects(stateBucket: string, project: string, stack: string) {
 	return [
 		`arn:aws:s3:::${stateBucket}/.pulumi/stacks/${project}/${stack}.json*`,
 		`arn:aws:s3:::${stateBucket}/.pulumi/history/${project}/${stack}/*`,
 		`arn:aws:s3:::${stateBucket}/.pulumi/backups/${project}/${stack}/*`,
-		`arn:aws:s3:::${stateBucket}/.pulumi/locks/${project}/${stack}/*`,
+		`arn:aws:s3:::${stateBucket}/.pulumi/locks/organization/${project}/${stack}/*`,
 	]
 }
 

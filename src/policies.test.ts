@@ -307,7 +307,7 @@ describe('deployPolicy', () => {
 			`arn:aws:s3:::${SHARED.stateBucket}/.pulumi/stacks/acme/stg.json*`,
 			`arn:aws:s3:::${SHARED.stateBucket}/.pulumi/history/acme/stg/*`,
 			`arn:aws:s3:::${SHARED.stateBucket}/.pulumi/backups/acme/stg/*`,
-			`arn:aws:s3:::${SHARED.stateBucket}/.pulumi/locks/acme/stg/*`,
+			`arn:aws:s3:::${SHARED.stateBucket}/.pulumi/locks/organization/acme/stg/*`,
 		])
 	})
 
