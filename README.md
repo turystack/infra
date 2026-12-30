@@ -1142,7 +1142,8 @@ past about forty sites, the publish policy is the first to fill.
   boundary too); `ec2:CreateTags` on an existing resource without the
   stage's tag is denied unless EC2 is creating it (`ec2:CreateAction`,
   `UntaggedNetworkUnclaimed`); API Gateway's `/tags/*` takes no tag of
-  the API it names, so it is denied outright (`ApiTagsUnchanged`).
+  the API it names, so it is denied (`ApiTagsUnchanged`) but for what is
+  being created, which it authorizes there with a literal `*` for the id.
 - **A longer project in the same account is someone else.** A project
   name may hold a hyphen, so `dev-acme-*` also matches `acme-x`'s
   `dev-acme-x-…`. Every resource carries `turystack:project` too, and the
@@ -1463,7 +1464,6 @@ tag-scoped service but EC2, the one that says when it is creating
 (`ec2:CreateAction`); the account is meant to hold only the project. And
 that no Pulumi resource of the stage tags an EC2
 resource after creating it, which `UntaggedNetworkUnclaimed` would refuse;
-that API Gateway creates an API with its tags without a call on `/tags/*`;
 that the boundary holds everything the workers' stack grants its role;
 and that `up` still runs end to end under the narrower role. For the
 workers: that SST passes the `providers.aws.defaultTags` of

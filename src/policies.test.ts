@@ -156,7 +156,7 @@ describe('deployPolicy', () => {
 				`apps/${BLUEPRINT_APPS[stage]}/`,
 				// What the guardrails hold besides the stage's own.
 				'role/acme-preview',
-				'arn:aws:apigateway:us-east-1::/tags/*',
+				'arn:aws:apigateway:*::/',
 			]
 
 			for (const statement of deployDocuments(stage).Statement) {

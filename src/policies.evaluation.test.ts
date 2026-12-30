@@ -75,19 +75,24 @@ type Decision =
 			decision: 'ImplicitDeny'
 	  }
 
+// biome-ignore lint/suspicious/noTemplateCurlyInString: an IAM variable
+const LITERAL_ASTERISK = '${*}'
+
 function wildcardMatches(
 	pattern: string,
 	value: string,
 	ignoreCase: boolean,
 ): boolean {
-	const expression = pattern
-		.split('')
+	// `${*}` is IAM's literal asterisk.
+	const expression = (pattern.match(/\$\{\*\}|./gs) ?? [])
 		.map((character) =>
 			character === '*'
 				? '.*'
-				: character === '?'
-					? '.'
-					: character.replace(/[.+^${}()|[\]\\/]/g, '\\$&'),
+				: character === LITERAL_ASTERISK
+					? '\\*'
+					: character === '?'
+						? '.'
+						: character.replace(/[.+^${}()|[\]\\/]/g, '\\$&'),
 		)
 		.join('')
 
@@ -1129,6 +1134,73 @@ describe("a deploy role cannot take another stage's resource by its tag", () => 
 			}),
 			'ApiTagsUnchanged',
 		)
+	})
+
+	it('creates what a first deploy needs and takes no tag', () => {
+		const context = {
+			...policyContext('dev'),
+			host: true,
+		}
+		const deploy = {
+			identity: [
+				...deployRole('dev').identity,
+				deployHostPolicy(context),
+			],
+		}
+
+		for (const request of [
+			{
+				action: 'cloudfront:CreateOriginAccessControl',
+				resource: `arn:aws:cloudfront::${ACCOUNT}:origin-access-control/*`,
+			},
+			{
+				action: 'route53:CreateHostedZone',
+				resource: '*',
+			},
+			{
+				action: 'ec2:RunInstances',
+				resource: `arn:aws:ec2:${REGION}::image/ami-1`,
+			},
+			{
+				action: 'ec2:RunInstances',
+				resource: `arn:aws:ec2:${REGION}:${ACCOUNT}:volume/*`,
+			},
+		]) {
+			expect(authorize(deploy, request), request.resource).toEqual({
+				decision: 'Allow',
+			})
+		}
+
+		// The instance itself still has to carry the stage's tags.
+		expect(
+			authorize(deploy, {
+				action: 'ec2:RunInstances',
+				resource: `arn:aws:ec2:${REGION}:${ACCOUNT}:instance/*`,
+			}),
+		).toEqual({
+			decision: 'ImplicitDeny',
+		})
+	})
+
+	it('creates an API and its stage with their tags, which API Gateway authorizes on /tags with a literal * for the id', () => {
+		const deploy = deployRole('dev')
+
+		for (const created of [
+			'apis%2F*',
+			'apis%2Fdev-api%2Fstages%2F*',
+			'vpclinks%2F*',
+		]) {
+			expect(
+				authorize(deploy, {
+					action: 'apigateway:POST',
+					context: createdBy('dev'),
+					resource: `arn:aws:apigateway:${REGION}::/tags/arn%3Aaws%3Aapigateway%3Aus-east-1%3A%3A%2Fv2%2F${created}`,
+				}),
+				created,
+			).toEqual({
+				decision: 'Allow',
+			})
+		}
 	})
 
 	it('still creates, tags and manages what is its own', () => {

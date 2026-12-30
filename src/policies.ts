@@ -206,8 +206,7 @@ export const ROLE_CHANGE_ACTIONS = [
  * their tag reads.
  */
 export const TAGGING_ACTION_PATTERNS = [
-	'acm:*TagsFromCertificate',
-	'acm:*TagsToCertificate',
+	'acm:*Tags*Certificate',
 	'amplify:*TagResource',
 	'application-autoscaling:*TagResource',
 	'appsync:*TagResource',
@@ -505,6 +504,7 @@ export const PUBLISH_STATEMENTS = [
 	'StageAlarmTopic',
 	'StageEmail',
 	'StageRecords',
+	'StageUntagged',
 	'TestInboxBootstrapOwned',
 ]
 
@@ -916,6 +916,19 @@ function deployStatements(context: PolicyContext): PolicyStatement[] {
 			Sid: 'StageTaggedManage',
 		},
 		{
+			// What takes no tag, so no condition can scope it. An origin access
+			// control in use cannot be deleted; Cloud Map creates the zone of the
+			// stage's private namespace in the caller's name.
+			Action: [
+				'cloudfront:CreateOriginAccessControl',
+				'cloudfront:DeleteOriginAccessControl',
+				'route53:CreateHostedZone',
+			],
+			Effect: 'Allow',
+			Resource: '*',
+			Sid: 'StageUntagged',
+		},
+		{
 			Action: [
 				'ecr:BatchCheckLayerAvailability',
 				'ecr:BatchGetImage',
@@ -1235,15 +1248,22 @@ function deployStatements(context: PolicyContext): PolicyStatement[] {
 		},
 		{
 			// API Gateway tags through `/tags/<arn>`, a resource that is no
-			// API: no tag of the API it names can scope it. A stage's APIs
-			// get their tags when created; none is retagged after.
+			// API: no tag of the API it names can scope it. What is created
+			// with its tags is authorized there too, its id a literal `*`
+			// (`${*}`): that is let through. Nothing that exists is retagged.
+			// Short, for the policy's 6,144 characters: `/?p*` is `/apis` and
+			// `/vpclinks`, `/d*` is `/domainnames`.
 			Action: [
 				'apigateway:DELETE',
-				'apigateway:POST',
-				'apigateway:PUT',
+				'apigateway:P*',
 			],
 			Effect: 'Deny',
-			Resource: `arn:aws:apigateway:${region}::/tags/*`,
+			NotResource: [
+				// biome-ignore lint/suspicious/noTemplateCurlyInString: an IAM variable
+				'/tags/*${*}',
+				'/?p*',
+				'/d*',
+			].map((path) => `arn:aws:apigateway:*::${path}`),
 			Sid: 'ApiTagsUnchanged',
 		},
 		...tagsOwnValue(stage, project),
@@ -2687,6 +2707,20 @@ function hostDeployStatements(context: PolicyContext): PolicyStatement[] {
 			Effect: 'Allow',
 			Resource: `arn:aws:iam::${account}:instance-profile/${prefix}*`,
 			Sid: 'HostInstanceProfile',
+		},
+		{
+			// The instance carries the stage's tags (`StageTaggedCreate`); the
+			// image is Amazon's, and the root volume, gone with the instance,
+			// is launched with none.
+			Action: [
+				'ec2:RunInstances',
+			],
+			Effect: 'Allow',
+			Resource: [
+				`arn:aws:ec2:${region}::image/*`,
+				`arn:aws:ec2:${region}:${account}:volume/*`,
+			],
+			Sid: 'HostInstanceLaunch',
 		},
 		{
 			Action: [
