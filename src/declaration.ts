@@ -485,6 +485,19 @@ const PUBLIC_KEY_FIELD = /^[a-z][A-Za-z0-9]*$/
 const PUBLIC_KEY_NAME = /^[A-Z][A-Z0-9_]*$/
 const SECRET_NAME = /(^|_)(SECRET|TOKEN|PASSWORD|PRIVATE)(_|$)/
 
+/** The names of the public keys the sites declare, once each. */
+export function sitePublicKeys(
+	declaration: Pick<InfraDeclaration, 'sites'>,
+): string[] {
+	return [
+		...new Set(
+			Object.values(declaration.sites).flatMap((declared) =>
+				Object.values(declared.publicKeys),
+			),
+		),
+	]
+}
+
 /** What is wrong with a site's public keys: every visitor reads them. */
 function publicKeyProblems(where: string, entry: SiteDeclaration): string[] {
 	return Object.entries(entry.publicKeys).flatMap(([field, key]) => {

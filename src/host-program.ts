@@ -122,7 +122,7 @@ export function hostStack(context: {
 
 	if (apiOnHost && context.vpcLinkGroup) {
 		ingress.push({
-			description: "The API's tasks, on their dynamic ports",
+			description: 'The API tasks, on their dynamic ports',
 			fromPort: DYNAMIC_PORTS.from,
 			protocol: 'tcp',
 			securityGroups: [
@@ -447,7 +447,8 @@ function hostSnapshots(context: {
 	new aws.dlm.LifecyclePolicy(
 		name('host-data'),
 		{
-			description: `${stage} ${project} host data volume, daily`,
+			// DLM takes letters, digits, spaces, `-` and `_` alone.
+			description: `${stage} ${project} host data volume - daily`,
 			executionRoleArn: role.arn,
 			policyDetails: {
 				resourceTypes: [

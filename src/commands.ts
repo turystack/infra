@@ -47,6 +47,7 @@ import {
 	type PostgresDeclaration,
 	realtimeAuthorizerHandler,
 	type ServiceRuntime,
+	sitePublicKeys,
 	stageUsesHost,
 } from './declaration.js'
 import {
@@ -261,6 +262,7 @@ export async function upCommand(
 		]),
 	]
 	const variables = declaration.api?.variables ?? []
+	const publicKeys = sitePublicKeys(declaration)
 	const names = secrets.map((key) =>
 		parameterName(stage, declaration.project, key),
 	)
@@ -273,6 +275,7 @@ export async function upCommand(
 		...variables.map(({ name }) =>
 			parameterName(stage, declaration.project, name),
 		),
+		...publicKeys.map((key) => parameterName(stage, declaration.project, key)),
 		...(blueprintApp
 			? [
 					blueprintApp,
@@ -297,6 +300,16 @@ export async function upCommand(
 		if (unset.length > 0) {
 			context.log(
 				`⚠ not in SSM for ${stage}, so the API starts without them: ${unset.join(', ')}`,
+			)
+		}
+
+		const absent = publicKeys.filter(
+			(key) => !secrets.some((secret) => secret === key) && isMissing(key),
+		)
+
+		if (absent.length > 0) {
+			context.log(
+				`⚠ not in SSM for ${stage}, so /config.json leaves them out: ${absent.join(', ')}`,
 			)
 		}
 
@@ -1633,8 +1646,20 @@ export async function configJsonCommand(
 		}
 	}
 
-	for (const [field, key] of Object.entries(declared.publicKeys)) {
-		publicKeys[field] = await parameter(key)
+	const declaredKeys = Object.entries(declared.publicKeys)
+	const { project } = context.declaration
+	const stored =
+		declaredKeys.length > 0
+			? await parametersThatExist(
+					context.shell,
+					declaredKeys.map(([, key]) => parameterName(stage, project, key)),
+				)
+			: new Set<string>()
+
+	for (const [field, key] of declaredKeys) {
+		if (stored.has(parameterName(stage, project, key))) {
+			publicKeys[field] = await parameter(key)
+		}
 	}
 
 	const text = renderSiteConfig(

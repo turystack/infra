@@ -204,6 +204,8 @@ export function stageProgram(
 		apiImage: string
 		/** The project's own variables SSM holds for the stage. */
 		apiVariables?: readonly string[]
+		/** The sites' public keys SSM holds for the stage; left out, all of them. */
+		sitePublicKeys?: ReadonlySet<string>
 	},
 ): () => Promise<StageOutputs> {
 	return async () => {
@@ -1387,16 +1389,18 @@ export function stageProgram(
 			for (const declared of Object.values(declaration.sites)) {
 				const publicKeys = pulumi.all(
 					Object.fromEntries(
-						Object.entries(declared.publicKeys).map(([field, key]) => [
-							field,
-							aws.ssm.getParameterOutput(
-								{
-									name: parameterName(stage, project, key),
-									withDecryption: true,
-								},
-								opts,
-							).value,
-						]),
+						Object.entries(declared.publicKeys)
+							.filter(([, key]) => options.sitePublicKeys?.has(key) ?? true)
+							.map(([field, key]) => [
+								field,
+								aws.ssm.getParameterOutput(
+									{
+										name: parameterName(stage, project, key),
+										withDecryption: true,
+									},
+									opts,
+								).value,
+							]),
 					),
 				)
 

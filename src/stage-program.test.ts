@@ -36,6 +36,7 @@ import {
 async function deploy(
 	stage: Stage,
 	declaration: InfraDeclaration = ACME,
+	options: Partial<Parameters<typeof stageProgram>[2]> = {},
 ): Promise<{
 	outputs: Awaited<ReturnType<ReturnType<typeof stageProgram>>>
 	registered: Registered[]
@@ -46,6 +47,7 @@ async function deploy(
 		apiVariables: [
 			'PARTNER_KEY',
 		],
+		...options,
 	})()
 
 	await resolvedValue(outputs.apiUrl)
@@ -701,6 +703,67 @@ describe('stageProgram', {
 		expect(JSON.stringify(withKey[0]?.[1])).toContain(
 			'value-of-/dev/acme/STRIPE_PUBLISHABLE_KEY',
 		)
+	})
+
+	it('describes groups and snapshots in the characters EC2 and DLM take', async () => {
+		const { registered } = await deploy('prd', ACME_HOST)
+		const groups = ofType(registered, 'aws:ec2/securityGroup:SecurityGroup')
+		const described = groups.flatMap((group) => [
+			group.inputs.description,
+			...(
+				(group.inputs.ingress ?? []) as {
+					description?: string
+				}[]
+			).map((rule) => rule.description ?? ''),
+		])
+		const policies = ofType(
+			registered,
+			'aws:dlm/lifecyclePolicy:LifecyclePolicy',
+		)
+
+		expect(described.length).toBeGreaterThan(groups.length)
+
+		for (const text of described) {
+			expect(text).toMatch(/^[\w .:/()#,@[\]+=&;{}!$*-]*$/)
+		}
+
+		expect(policies.length).toBeGreaterThan(0)
+
+		for (const policy of policies) {
+			expect(policy.inputs.description).toMatch(/^[\w -]+$/)
+		}
+	})
+
+	it('leaves out of /config.json a public key SSM does not hold', async () => {
+		const { registered } = await deploy(
+			'dev',
+			{
+				...ACME,
+				sites: {
+					...ACME.sites,
+					console: site({
+						app: 'console',
+						publicKeys: {
+							appStoreUrl: 'APP_STORE_URL',
+							stripePublishableKey: 'STRIPE_PUBLISHABLE_KEY',
+						},
+					}),
+				},
+			},
+			{
+				sitePublicKeys: new Set([
+					'STRIPE_PUBLISHABLE_KEY',
+				]),
+			},
+		)
+		const written = JSON.stringify(
+			ofType(registered, 'aws:s3/bucketObjectv2:BucketObjectv2').map(
+				(entry) => entry.inputs.content,
+			),
+		)
+
+		expect(written).toContain('stripePublishableKey')
+		expect(written).not.toContain('appStoreUrl')
 	})
 
 	it("connects the blueprint's branch to the app bootstrap created, never building on its own, its secrets read from SSM", async () => {

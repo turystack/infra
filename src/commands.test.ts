@@ -1140,6 +1140,7 @@ describe('configJsonCommand for a site with public keys', () => {
 		const { context } = fake({
 			'aws ssm get-parameter --name /dev/acme/STRIPE_PUBLISHABLE_KEY':
 				'pk_test_1\n',
+			'aws ssm get-parameters ': '["/dev/acme/STRIPE_PUBLISHABLE_KEY"]',
 		})
 		const declaration = {
 			...context.declaration,
@@ -1148,6 +1149,7 @@ describe('configJsonCommand for a site with public keys', () => {
 				console: site({
 					app: 'console',
 					publicKeys: {
+						appStoreUrl: 'APP_STORE_URL',
 						stripePublishableKey: 'STRIPE_PUBLISHABLE_KEY',
 					},
 				}),
@@ -1168,6 +1170,8 @@ describe('configJsonCommand for a site with public keys', () => {
 			)
 
 		expect((await read('console')).stripePublishableKey).toBe('pk_test_1')
+		// Not in SSM: left out, and nothing fails.
+		expect(await read('console')).not.toHaveProperty('appStoreUrl')
 		expect((await read('auth')).stripePublishableKey).toBeUndefined()
 	})
 })

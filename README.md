@@ -66,7 +66,8 @@ A site reads its public keys from `/config.json`: `site({ app: 'console',
 publicKeys: { stripePublishableKey: 'STRIPE_PUBLISHABLE_KEY' } })` writes the
 SSM value of `STRIPE_PUBLISHABLE_KEY` in that field, for that site only. Every
 visitor can read the file, so a name that says secret, token, password or
-private is refused.
+private is refused. A key SSM does not hold for the stage is left out of the
+file, and `up` names it: the site reads the field as absent.
 
 A value may differ by stage: `{ prd: 'db.t4g.medium', default: 'db.t4g.micro' }`.
 

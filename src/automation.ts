@@ -4,7 +4,7 @@ import type { Stage } from '@turystack/nestjs-config/env'
 import type { ApiFunction } from './api-functions.js'
 import { API_FUNCTIONS_PREFIX } from './api-functions-program.js'
 import type { Engine, Shell, StageStackOutputs } from './commands.js'
-import type { InfraDeclaration } from './declaration.js'
+import { type InfraDeclaration, sitePublicKeys } from './declaration.js'
 import { callerAccount, parametersThatExist } from './deploy-commands.js'
 import {
 	parameterName,
@@ -105,10 +105,16 @@ export async function pulumiEngine(
 			.catch(() => undefined)
 		const image = apiImage ?? saved ?? 'unset'
 		const variables = (declaration.api?.variables ?? []).map(({ name }) => name)
+		const publicKeys = sitePublicKeys(declaration)
 		const parameters = await parametersThatExist(
 			shell,
-			variables.map((name) => parameterName(stage, declaration.project, name)),
+			[
+				...variables,
+				...publicKeys,
+			].map((name) => parameterName(stage, declaration.project, name)),
 		)
+		const isStored = (name: string) =>
+			parameters.has(parameterName(stage, declaration.project, name))
 		const stack = await workspace(
 			stage,
 			stageProgram(declaration, stage, {
@@ -119,9 +125,8 @@ export async function pulumiEngine(
 						| ApiFunction[]
 						| undefined),
 				apiImage: image,
-				apiVariables: variables.filter((name) =>
-					parameters.has(parameterName(stage, declaration.project, name)),
-				),
+				apiVariables: variables.filter(isStored),
+				sitePublicKeys: new Set(publicKeys.filter(isStored)),
 			}),
 		)
 
