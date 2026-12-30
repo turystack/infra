@@ -461,6 +461,7 @@ describe('sharedProgram', () => {
 			)
 			const context = {
 				account: '123456789012',
+				apiHost: stage === 'prd' ? 'api.acme.com' : `${stage}-api.acme.com`,
 				blueprint: {
 					appId: `${stage}-acme-blueprint-id`,
 					branch: 'main',

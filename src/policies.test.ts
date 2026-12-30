@@ -37,6 +37,7 @@ const BLUEPRINT_APPS: Record<Stage, string> = {
 function policyContext(stage: Stage) {
 	return {
 		...CONTEXT,
+		apiHost: `${stage}-api.acme.com`,
 		blueprint: {
 			appId: BLUEPRINT_APPS[stage],
 			branch: 'main',

@@ -531,6 +531,14 @@ export function sharedProgram(
 					budget: declaration.budget !== undefined,
 					dynamodbMigration: dynamodbMigration(declaration) !== undefined,
 					host: stageUsesHost(declaration, stage),
+					...(declaration.api &&
+						declaration.domain && {
+							apiHost: hostName(
+								stage,
+								declaration.api.subdomain,
+								declaration.domain.zone,
+							),
+						}),
 					hostNames: stageHostNames(declaration, stage),
 					pages: stagePages,
 					project,

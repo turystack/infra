@@ -341,6 +341,8 @@ export type PolicyContext = {
 	 * instance profile, the data volume's snapshot policy and its alarms.
 	 */
 	host?: boolean
+	/** The host the stage's API answers at, when the project has a domain. */
+	apiHost?: string
 	/** Every DNS name the stage owns in the zone: its records and their ACM validation. */
 	hostNames: readonly string[]
 	/** The stage's pages on Amplify, each as `blueprint` is. */
@@ -1268,7 +1270,8 @@ function deployStatements(context: PolicyContext): PolicyStatement[] {
 			// API Gateway tags through `/tags/<arn>`, a resource that is no
 			// API: no tag of the API it names can scope it. What is created
 			// with its tags is authorized there too, its id a literal `*`
-			// (`${*}`): that is let through. Nothing that exists is retagged.
+			// (`${*}`): that is let through. A domain name is its own id, so the
+			// stage's own is named here. Nothing else that exists is retagged.
 			// Short, for the policy's 6,144 characters: `/?p*` is `/apis` and
 			// `/vpclinks`, `/d*` is `/domainnames`.
 			Action: [
@@ -1281,6 +1284,11 @@ function deployStatements(context: PolicyContext): PolicyStatement[] {
 				'/tags/*${*}',
 				'/?p*',
 				'/d*',
+				...(context.apiHost
+					? [
+							`/tags/*%2F${context.apiHost}`,
+						]
+					: []),
 			].map((path) => `arn:aws:apigateway:*::${path}`),
 			Sid: 'ApiTagsUnchanged',
 		},

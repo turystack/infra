@@ -298,6 +298,7 @@ const PROJECT_TAG = 'turystack:project'
 function policyContext(stage: Stage) {
 	return {
 		account: ACCOUNT,
+		apiHost: `${stage}-api.acme.com`,
 		blueprint: {
 			appId: `${stage}-blueprint-app-id`,
 			branch: 'main',
@@ -1200,6 +1201,28 @@ describe("a deploy role cannot take another stage's resource by its tag", () => 
 			).toEqual({
 				decision: 'Allow',
 			})
+		}
+	})
+
+	it("creates the API's domain name with its tags, and tags no other", () => {
+		const deploy = deployRole('dev')
+		const tag = (host: string) =>
+			authorize(deploy, {
+				action: 'apigateway:PUT',
+				context: createdBy('dev'),
+				resource: `arn:aws:apigateway:${REGION}::/tags/arn%3Aaws%3Aapigateway%3Aus-east-1%3A%3A%2Fdomainnames%2F${host}`,
+			})
+
+		expect(tag('dev-api.acme.com')).toEqual({
+			decision: 'Allow',
+		})
+
+		for (const other of [
+			'stg-api.acme.com',
+			'api.acme.com',
+			'other-dev-api.acme.com',
+		]) {
+			expectDeniedBy(tag(other), 'ApiTagsUnchanged')
 		}
 	})
 
