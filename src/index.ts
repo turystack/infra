@@ -68,10 +68,12 @@ export {
 	type SiteHosting,
 	STAGES,
 	type Stage,
+	type StorageDeclaration,
 	service,
 	site,
 	siteHostings,
 	stageUsesHost,
+	storage,
 	type WorkersDeclaration,
 	workers,
 } from './declaration.js'

@@ -102,6 +102,7 @@ export function stageHostNames(
 		...Object.values(declaration.sites).map((site) => site.subdomain),
 		// Kept while a site is off, so turning it back on needs no bootstrap.
 		...(declaration.disabledSites ?? []).map((site) => site.subdomain),
+		declaration.storage?.subdomain,
 	].filter((subdomain): subdomain is string => subdomain !== undefined)
 	const pieces = amplifyPieces(declaration)
 	const hosts = [

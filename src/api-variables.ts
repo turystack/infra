@@ -102,10 +102,29 @@ export function apiVariablesOf(source: string): ApiVariable[] {
 	})
 }
 
+/** The config schema of `apps/<app>`, from the repository's root. */
+function schemaFile(root: string, app: string): string | undefined {
+	return SCHEMA_FILES.map((file) => join('apps', app, file)).find((candidate) =>
+		existsSync(join(root, candidate)),
+	)
+}
+
+/** Whether the API's schema takes the bucket's name, without which it does not boot. */
+export function readsStorage(root: string, app: string): boolean {
+	const file = schemaFile(root, app)
+
+	return (
+		file !== undefined &&
+		/^\s*(?:[^/*\n]*[\s,(])?['"]BUCKET_NAME['"]/m.test(
+			readFileSync(join(root, file), 'utf8'),
+		)
+	)
+}
+
 /** `apiVariablesOf` the schema of `apps/<app>`, or an error naming where it was looked for. */
 export function readApiVariables(root: string, app: string): ApiVariable[] {
 	const files = SCHEMA_FILES.map((file) => join('apps', app, file))
-	const file = files.find((candidate) => existsSync(join(root, candidate)))
+	const file = schemaFile(root, app)
 
 	if (!file) {
 		throw new Error(

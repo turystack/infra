@@ -15,6 +15,7 @@ import type {
 	RedisDeclaration,
 	ServiceDeclaration,
 	SiteDeclaration,
+	StorageDeclaration,
 	WorkersDeclaration,
 } from './declaration.js'
 import {
@@ -68,13 +69,14 @@ export type InfraArchitectureKind =
 	| 'redis'
 	| 'service'
 	| 'site'
+	| 'storage'
 	| 'workers'
 
 /** One declared resource, and what it is on each stage. */
 export type InfraArchitectureItem = {
 	/** The folder under `apps/`, for what deploys an app. */
 	app?: string
-	/** `api`, `blueprint`, `workers`, `database`, `cache`, `network`, `email`, `realtime`, `site:<key>`, `page:<key>`. */
+	/** `api`, `blueprint`, `workers`, `database`, `cache`, `network`, `email`, `realtime`, `storage`, `site:<key>`, `page:<key>`. */
 	id: string
 	kind: InfraArchitectureKind
 	/** By stage (`dev`, `stg`, `prd`): the declared values that stage takes. */
@@ -316,6 +318,22 @@ function realtimeItem(
 	}
 }
 
+function storageItem(
+	storage: StorageDeclaration,
+	zone: string | undefined,
+): InfraArchitectureItem {
+	return {
+		id: 'storage',
+		kind: 'storage',
+		stages: perStage((stage) => ({
+			hosting: storage.hosting ?? 'cloudfront',
+			...(zone && {
+				host: hostName(stage, storage.subdomain, zone),
+			}),
+		})),
+	}
+}
+
 /**
  * What the declaration deploys, without the pieces that are off
  * (`enabledInfra`, which this module cannot import: the declaration imports it).
@@ -394,6 +412,11 @@ export function infraArchitectureOf(declared: InfraDeclaration): {
 		...(declaration.realtime
 			? [
 					realtimeItem(declaration.realtime, project),
+				]
+			: []),
+		...(declaration.storage
+			? [
+					storageItem(declaration.storage, zone),
 				]
 			: []),
 	].sort((left, right) => left.id.localeCompare(right.id))

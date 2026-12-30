@@ -2,12 +2,13 @@ import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 
-import { readApiVariables } from './api-variables.js'
+import { readApiVariables, readsStorage } from './api-variables.js'
 import {
 	type InfraDeclaration,
 	infraProblems,
 	isEnabled,
 } from './declaration.js'
+import { readPublicStoragePaths } from './storage-contexts.js'
 
 /** Where the blueprint is when the root `package.json` does not say. */
 export const DEFAULT_BLUEPRINT = 'blueprint'
@@ -103,14 +104,28 @@ export async function loadValidInfra(root: string): Promise<InfraDeclaration> {
 	}
 
 	const declaration = loaded as InfraDeclaration
+	const api =
+		declaration.api && isEnabled(declaration.api) ? declaration.api : undefined
+
+	if (api && !declaration.storage && readsStorage(root, api.app)) {
+		throw new Error(
+			`${INFRA_FILE} declares no storage, and apps/${api.app} reads BUCKET_NAME: it would not boot — add storage: storage()`,
+		)
+	}
 
 	return {
 		...declaration,
-		...(declaration.api &&
-			isEnabled(declaration.api) && {
-				api: {
-					...declaration.api,
-					variables: readApiVariables(root, declaration.api.app),
+		...(api && {
+			api: {
+				...api,
+				variables: readApiVariables(root, api.app),
+			},
+		}),
+		...(api &&
+			declaration.storage && {
+				storage: {
+					...declaration.storage,
+					publicPaths: readPublicStoragePaths(root, api.app),
 				},
 			}),
 		...(declaration.blueprint && {

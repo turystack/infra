@@ -17,6 +17,7 @@ import {
 	realtime,
 	service,
 	site,
+	storage,
 	workers,
 } from './declaration.js'
 import { runtimeRoleNames } from './names.js'
@@ -806,6 +807,174 @@ describe('stageProgram', {
 			expect(await resolvedValue(outputs.sites.console?.url)).toBe(
 				'https://prd-acme-site-console.pages.dev',
 			)
+		})
+	})
+
+	describe('storage()', () => {
+		const PUBLIC_PATHS = [
+			'organizations/*/partner-logo/*',
+			'users/*/user-avatar/*',
+		]
+		const withStorage = (
+			options: Parameters<typeof storage>[0],
+		): InfraDeclaration => ({
+			...ACME,
+			domain: {
+				zone: 'acme.com',
+			},
+			storage: {
+				...storage(options),
+				publicPaths: PUBLIC_PATHS,
+			},
+		})
+		const named = (registered: Registered[], type: string) =>
+			ofType(registered, type).filter(
+				(entry) => entry.name === 'prd-acme-storage',
+			)
+
+		it('opens the public contexts alone, at static.<zone>, and hands the API the bucket and the address', async () => {
+			const { outputs, registered } = await deploy(
+				'prd',
+				withStorage({
+					hosting: 'cloudflare',
+				}),
+			)
+			const bucket = named(registered, 'aws:s3/bucket:Bucket')[0]?.inputs.bucket
+			const [policy] = named(registered, 'aws:s3/bucketPolicy:BucketPolicy')
+			const { Statement } = JSON.parse(String(policy?.inputs.policy))
+
+			expect(bucket).toMatch(/^prd-acme-storage-[0-9a-f]{6}$/)
+			expect(Statement).toHaveLength(1)
+			expect(Statement[0]).toMatchObject({
+				Action: 's3:GetObject',
+				Effect: 'Allow',
+				Principal: '*',
+			})
+			expect(
+				Statement[0].Resource.map((resource: string) =>
+					resource.split('/').slice(1).join('/'),
+				),
+			).toEqual(PUBLIC_PATHS)
+			expect(
+				named(registered, 'aws:route53/record:Record')[0]?.inputs,
+			).toMatchObject({
+				name: 'static.acme.com',
+				records: [
+					'prd-acme-storage.pages.dev',
+				],
+				type: 'CNAME',
+			})
+			expect(await resolvedValue(outputs.storage?.url)).toBe(
+				'https://static.acme.com',
+			)
+			expect(await resolvedValue(outputs.storage?.pagesProject)).toBe(
+				'prd-acme-storage',
+			)
+
+			const parameters = Object.fromEntries(
+				ofType(registered, 'aws:ssm/parameter:Parameter').map((entry) => [
+					entry.inputs.name,
+					entry.inputs.value,
+				]),
+			)
+
+			expect(JSON.stringify(parameters['/prd/acme/BUCKET_NAME'])).toContain(
+				bucket,
+			)
+			expect(JSON.stringify(parameters['/prd/acme/CDN_BASE_URL'])).toContain(
+				'https://static.acme.com',
+			)
+
+			const api = ofType(
+				registered,
+				'aws:ecs/taskDefinition:TaskDefinition',
+			).find((entry) => entry.inputs.family === 'prd-acme-api')
+			const [container] = JSON.parse(String(api?.inputs.containerDefinitions))
+			const received = container.secrets.map(
+				({ name }: { name: string }) => name,
+			)
+
+			expect(received).toEqual(
+				expect.arrayContaining([
+					'BUCKET_NAME',
+					'CDN_BASE_URL',
+				]),
+			)
+		})
+
+		it('takes files from the sites alone, and forgets an upload nobody confirmed', async () => {
+			const { registered } = await deploy(
+				'prd',
+				withStorage({
+					hosting: 'cloudflare',
+				}),
+			)
+			const [cors] = named(
+				registered,
+				'aws:s3/bucketCorsConfiguration:BucketCorsConfiguration',
+			)
+			const [lifecycle] = named(
+				registered,
+				'aws:s3/bucketLifecycleConfiguration:BucketLifecycleConfiguration',
+			)
+
+			expect(cors?.inputs.corsRules).toMatchObject([
+				{
+					allowedOrigins: [
+						'https://auth.acme.com',
+						'https://backoffice.acme.com',
+						'https://console.acme.com',
+						'https://customer.acme.com',
+					],
+				},
+			])
+			expect(lifecycle?.inputs.rules).toMatchObject([
+				{
+					filter: {
+						prefix: 'temp/',
+					},
+				},
+			])
+		})
+
+		it('is read by the distribution alone on CloudFront, with every public access blocked', async () => {
+			const { registered } = await deploy('prd', withStorage({}))
+			const [policy] = named(registered, 'aws:s3/bucketPolicy:BucketPolicy')
+
+			expect(JSON.parse(String(policy?.inputs.policy)).Statement).toMatchObject(
+				[
+					{
+						Principal: {
+							Service: 'cloudfront.amazonaws.com',
+						},
+					},
+				],
+			)
+			expect(
+				named(
+					registered,
+					'aws:s3/bucketPublicAccessBlock:BucketPublicAccessBlock',
+				)[0]?.inputs,
+			).toMatchObject({
+				blockPublicPolicy: true,
+				restrictPublicBuckets: true,
+			})
+			expect(
+				ofType(registered, 'cloudflare:index/pagesProject:PagesProject'),
+			).toEqual([])
+		})
+
+		it('opens nothing while no context is public', async () => {
+			const { registered } = await deploy('prd', {
+				...withStorage({
+					hosting: 'cloudflare',
+				}),
+				storage: storage({
+					hosting: 'cloudflare',
+				}),
+			})
+
+			expect(named(registered, 'aws:s3/bucketPolicy:BucketPolicy')).toEqual([])
 		})
 	})
 

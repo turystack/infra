@@ -522,13 +522,88 @@ export function siteHostings(
 	]
 }
 
-/** Whether a site of the declaration is published to Cloudflare Pages. */
+/**
+ * The files people send, in the stage's one private bucket →
+ * `BUCKET_NAME`, `CDN_BASE_URL`. What `@turystack/nestjs-storage` calls
+ * `public` in the API's catalogue — `src/storage/storage.contexts.ts`, read
+ * from there, never repeated here — answers at `static.<zone>`; everything
+ * else only with an address the API signs.
+ */
+export type StorageDeclaration = {
+	/** Where the public files' address points. CloudFront when left out. */
+	hosting?: SiteHosting
+	kind: 'storage'
+	/** The keys of the public contexts, read from the API's catalogue. Never written by hand. */
+	publicPaths?: readonly string[]
+	subdomain: string
+}
+
+export function storage(
+	options: { hosting?: SiteHosting; subdomain?: string } = {},
+): StorageDeclaration {
+	return {
+		...(options.hosting && {
+			hosting: options.hosting,
+		}),
+		kind: 'storage',
+		subdomain: options.subdomain ?? 'static',
+	}
+}
+
+/** Whether something of the declaration is published to Cloudflare Pages. */
 export function usesCloudflare(
-	declaration: Pick<InfraDeclaration, 'sites'>,
+	declaration: Pick<InfraDeclaration, 'sites' | 'storage'>,
 ): boolean {
-	return Object.values(declaration.sites).some((declared) =>
-		siteHostings(declared).includes('cloudflare'),
+	return (
+		declaration.storage?.hosting === 'cloudflare' ||
+		Object.values(declaration.sites).some((declared) =>
+			siteHostings(declared).includes('cloudflare'),
+		)
 	)
+}
+
+/** What is wrong with the storage: its hosting, its name, or no API to sign for it. */
+function storageProblems(
+	declared: InfraDeclaration,
+	subdomains: ReadonlyMap<string, string>,
+): string[] {
+	const { api, storage: piece } = declared
+
+	if (piece === undefined) {
+		return []
+	}
+
+	if (piece?.kind !== 'storage') {
+		return [
+			'storage: expected storage({ … })',
+		]
+	}
+
+	const problems: string[] = []
+
+	if (!api) {
+		problems.push('storage: needs api — it signs every upload and download')
+	}
+
+	if (piece.hosting !== undefined && !SITE_HOSTINGS.includes(piece.hosting)) {
+		problems.push(
+			`storage.hosting: expected ${SITE_HOSTINGS.join(' or ')}, got ${JSON.stringify(piece.hosting)}`,
+		)
+	}
+
+	if (!SUBDOMAIN.test(piece.subdomain)) {
+		problems.push(
+			`storage.subdomain: ${JSON.stringify(piece.subdomain)} is not a DNS label`,
+		)
+	}
+
+	const taken = subdomains.get(piece.subdomain)
+
+	if (taken) {
+		problems.push(`storage.subdomain: ${piece.subdomain} is already ${taken}'s`)
+	}
+
+	return problems
 }
 
 /** What is wrong with where a site is served from. */
@@ -1057,6 +1132,8 @@ export type InfraDeclaration = {
 	 * machines, nowhere else.
 	 */
 	stages?: readonly Stage[]
+	/** The files people send. Without it nothing is created, and an API that reads `BUCKET_NAME` is refused. */
+	storage?: StorageDeclaration
 	workers?: WorkersDeclaration
 }
 
@@ -2034,6 +2111,7 @@ export function infraProblems(declaration: unknown): string[] {
 	}
 
 	problems.push(...pageProblems(declared, pieces))
+	problems.push(...storageProblems(declared, subdomains))
 
 	for (const [name, entry] of Object.entries(declared.sites)) {
 		problems.push(...publicKeyProblems(`sites.${name}.publicKeys`, entry))

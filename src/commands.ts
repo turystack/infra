@@ -137,6 +137,7 @@ import {
 	socialProviderKeys,
 	socialProvidersOf,
 } from './site-config.js'
+import { STORAGE_WORKER_FILE, storageWorker } from './storage-worker.js'
 
 /** Runs one command; throws when it exits non-zero. */
 export type Shell = {
@@ -198,6 +199,11 @@ export type StageStackOutputs = {
 			url: string
 		}
 	>
+	storage?: {
+		bucket: string
+		pagesProject?: string
+		url: string
+	}
 }
 
 /** The Pulumi side, behind an interface so the commands run without it. */
@@ -384,7 +390,11 @@ export async function upCommand(
 	}
 
 	if (apiRuntime(declaration, stage) !== 'serverless') {
-		return context.engine.up(stage, apiImage)
+		return withStorageHost(
+			context,
+			stage,
+			await context.engine.up(stage, apiImage),
+		)
 	}
 
 	if (!apiImage) {
@@ -396,9 +406,46 @@ export async function upCommand(
 	const { functions } = await downloadApiFunctions(context, apiImage)
 	const { apiFunctions = [] } = await context.engine.outputs(stage)
 
-	return context.engine.up(stage, apiImage, {
-		functions: withNewFunctions(apiFunctions, functions),
-	})
+	return withStorageHost(
+		context,
+		stage,
+		await context.engine.up(stage, apiImage, {
+			functions: withNewFunctions(apiFunctions, functions),
+		}),
+	)
+}
+
+/** On Cloudflare, the code that answers the storage's host, for the bucket and the public paths of now. */
+async function withStorageHost(
+	context: CommandContext,
+	stage: Stage,
+	outputs: StageStackOutputs,
+): Promise<StageStackOutputs> {
+	const { region, storage } = context.declaration
+
+	if (storage && outputs.storage?.pagesProject) {
+		const directory = await mkdtemp(join(tmpdir(), 'turystack-infra-storage-'))
+
+		await writeFile(
+			join(directory, STORAGE_WORKER_FILE),
+			storageWorker({
+				bucket: outputs.storage.bucket,
+				publicPaths: storage.publicPaths ?? [],
+				region,
+			}),
+		)
+		await context.shell.run(
+			uploadToPages({
+				directory,
+				project: outputs.storage.pagesProject,
+			}),
+			{
+				environment: await cloudflareEnvironment(context, stage),
+			},
+		)
+	}
+
+	return outputs
 }
 
 /** The functions a commit's API was cut into, and where their bundles are. */
@@ -980,18 +1027,11 @@ export async function deploySiteCommand(
 	}
 }
 
-/** The site's folder, with its `config.json` and headers, on Cloudflare Pages. */
-async function deployToPages(
-	context: CommandContext,
+/** The account and the token `wrangler` reads, from the stage's SSM. */
+async function cloudflareEnvironment(
+	{ declaration, shell }: CommandContext,
 	stage: Stage,
-	options: {
-		bucket: string
-		directory: string
-		project: string
-		sha: string
-	},
-): Promise<void> {
-	const { declaration, shell } = context
+) {
 	const parameter = async (key: string): Promise<string> => {
 		const value = await shell.run(
 			[
@@ -1013,10 +1053,26 @@ async function deployToPages(
 
 		return value.trim()
 	}
-	const environment = {
+
+	return {
 		CLOUDFLARE_ACCOUNT_ID: await parameter(CLOUDFLARE_ACCOUNT_ID_KEY),
 		CLOUDFLARE_API_TOKEN: await parameter(CLOUDFLARE_API_TOKEN_KEY),
 	}
+}
+
+/** The site's folder, with its `config.json` and headers, on Cloudflare Pages. */
+async function deployToPages(
+	context: CommandContext,
+	stage: Stage,
+	options: {
+		bucket: string
+		directory: string
+		project: string
+		sha: string
+	},
+): Promise<void> {
+	const { shell } = context
+	const environment = await cloudflareEnvironment(context, stage)
 
 	await shell.run(siteConfigFromBucket(options))
 	await writeFile(

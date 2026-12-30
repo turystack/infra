@@ -45,6 +45,7 @@ import {
 	type InfraDeclaration,
 	realtime,
 	site,
+	storage,
 	workers,
 } from './declaration.js'
 import { hostPostgresImageTag } from './host-config.js'
@@ -133,7 +134,7 @@ function fake(
 				image,
 			])
 
-			return OUTPUTS
+			return options.outputs ?? OUTPUTS
 		},
 	}
 	const context: CommandContext = {
@@ -805,6 +806,54 @@ describe('the artifacts', () => {
 		expect(readFileSync(join(directory ?? '', '_headers'), 'utf8')).toContain(
 			'/assets/*',
 		)
+	})
+
+	it("uploads the storage host's code after up, for the public paths alone", async () => {
+		const { commands, context } = fake(
+			{
+				'aws ssm get-parameters': JSON.stringify([
+					...EVERY_SECRET,
+					'/dev/acme/BLUEPRINT_AMPLIFY_APP_ID',
+					'/dev/acme/CLOUDFLARE_ACCOUNT_ID',
+					'/dev/acme/CLOUDFLARE_API_TOKEN',
+				]),
+			},
+			{
+				outputs: {
+					...OUTPUTS,
+					storage: {
+						bucket: 'dev-acme-storage-abcdef',
+						pagesProject: 'dev-acme-storage',
+						url: 'https://dev-static.acme.com',
+					},
+				},
+			},
+		)
+
+		context.declaration = {
+			...ACME,
+			storage: {
+				...storage({
+					hosting: 'cloudflare',
+				}),
+				publicPaths: [
+					'users/*/user-avatar/*',
+				],
+			},
+		}
+
+		await upCommand(context, 'dev', SHA)
+
+		const [, directory = ''] =
+			/^pnpm exec wrangler pages deploy (\S+) --project-name dev-acme-storage --branch main --commit-dirty=true$/.exec(
+				commands.at(-1) ?? '',
+			) ?? []
+		const code = readFileSync(join(directory, '_worker.js'), 'utf8')
+
+		expect(code).toContain(
+			'https://dev-acme-storage-abcdef.s3.us-east-1.amazonaws.com',
+		)
+		expect(code).toContain('^/users/[^/]+/user-avatar/.+$')
 	})
 
 	it('publishes a site with a standby to both hostings', async () => {

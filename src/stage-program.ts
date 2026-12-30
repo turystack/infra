@@ -71,6 +71,7 @@ import {
 	socialProviderKeys,
 	socialProvidersOf,
 } from './site-config.js'
+import { storageProgram } from './storage-program.js'
 
 /**
  * CloudFront's managed cache policy that keeps the `Cache-Control` each
@@ -123,6 +124,12 @@ export type StageOutputs = {
 			url: pulumi.Output<string>
 		}
 	>
+	/** The files' bucket and, on Cloudflare, the Pages project `up` uploads their host's code to. */
+	storage?: {
+		bucket: pulumi.Output<string>
+		pagesProject?: pulumi.Output<string>
+		url: pulumi.Output<string>
+	}
 }
 
 /**
@@ -1407,6 +1414,36 @@ export function stageProgram(
 					`https://${amplifyHost(declared, stage, declaration.domain.zone)}`,
 				)
 			}
+		}
+
+		if (declaration.storage) {
+			const { storage } = declaration
+			const suffix = 'storage'
+			const host = zone
+				? hostName(stage, storage.subdomain, declaration.domain?.zone ?? '')
+				: undefined
+			const files = storageProgram({
+				bucketName: names.apply((all) => all.storageBucket),
+				certificate: () =>
+					host ? certificate(name(suffix), host, global) : undefined,
+				host,
+				name: name(suffix),
+				opts,
+				origins: Object.values(outputs.sites).map(({ url }) => url),
+				pages: () =>
+					cloudflareAccount &&
+					cloudflarePages({
+						...cloudflareAccount,
+						host,
+						name: name(suffix),
+					}),
+				storage,
+				zoneId: zone?.zoneId,
+			})
+
+			write('BUCKET_NAME', files.bucket)
+			write('CDN_BASE_URL', files.url)
+			outputs.storage = files
 		}
 
 		// Known before the branch is made: the branch reads the API's address,

@@ -265,6 +265,7 @@ the stage first, then delete the old ones.
 | `amplify()` | the branch (`main` by default) of the stage's Amplify Hosting app — the app is `bootstrap`'s — auto-build off, its secrets read from SSM, the stage's host when the zone exists | `BLUEPRINT_URL` (`BLUEPRINT_AMPLIFY_APP_ID` is `bootstrap`'s); a page of `pages`, `<APP>_URL` and `<APP>_ORIGIN` (`<APP>_AMPLIFY_APP_ID`) |
 | `workers()` | the workers' role and security group | `WORKERS_ROLE_ARN`, `WORKERS_VPC_SUBNETS`, `WORKERS_VPC_SECURITY_GROUPS` |
 | `realtime()` | one AppSync Events API `<stage>-<project>-realtime` with one channel namespace per declared entry (`user` and `chat` by default): IAM publishes, a Lambda authorizer (`<stage>-<project>-realtime-authorizer-fn`, the workers' role and network) lets apps connect and subscribe; needs `workers()` — below | `REALTIME_EVENTS_ENDPOINT`, `REALTIME_EVENTS_REGION`, `REALTIME_EVENTS_WEBSOCKET_ENDPOINT`, `REALTIME_EVENTS_NAMESPACES` |
+| `storage()` | the files people send: one private S3 bucket, kept on removal; its public contexts answer at `static.<zone>` (below) | `BUCKET_NAME`, `CDN_BASE_URL` |
 | `email()` | SES configuration set and identity per stage (`<stage>.<domain>` outside `prd`), verified by its three Easy DKIM CNAMEs in the zone; outside `prd`, the stage's own sending subdomain also publishes `_dmarc.<identity>` = `v=DMARC1; p=reject; adkim=s`; needs `domain.zone` | `SES_CONFIGURATION_SET`, `EMAIL_FROM`, `TEST_EMAIL_DOMAIN`, `TEST_INBOX_BUCKET` (the test inbox is `bootstrap`'s, below) |
 
 Every name is spelled by one catalogue (`names.ts`): resources
@@ -316,7 +317,8 @@ What it needs, once:
 2. The account's id, the 32 characters in its dashboard address, beside it:
    `aws ssm put-parameter --region <region> --type String --name /<stage>/<project>/CLOUDFLARE_ACCOUNT_ID --value <id>`.
    `up` refuses to run without the two.
-3. `wrangler` in the project's `devDependencies`: `deploy-site` runs it.
+3. `wrangler` in the project's `devDependencies`: `deploy-site` runs it, and `up`
+   with `storage()`.
 
 **Moving a site.** Changing `hosting` alone leaves the address without the site
 for some minutes: `up` moves it before `deploy-site` fills the new place. To
@@ -333,6 +335,32 @@ HTTPS. Drop `standby` when the move is settled.
 
 Pages answers a missing asset with `index.html`, so hashed assets are cached for
 four hours there, not for a year.
+
+### Files people send
+
+```ts
+storage: storage({ hosting: 'cloudflare' }) // CloudFront when left out
+```
+
+One bucket per stage, `<stage>-<project>-storage-<hash>`, which
+`@turystack/nestjs-storage` reads as `BUCKET_NAME`. Uploads and private downloads
+go straight to S3 with an address the API signs. Public files answer at
+`static.<zone>` (`CDN_BASE_URL`, `subdomain` to change it).
+
+**What is public is said once**, in the API's catalogue:
+`apps/<api>/src/storage/storage.contexts.ts`. `turystack-infra` reads each
+context's `visibility`, `owner` and `slug` there and opens those keys alone. It
+reads the file as text, so write them out: a spread, a constant or a
+`buildFinalKey` in a public context is refused. A context that changes visibility
+reaches the bucket on the next `up`.
+
+- **On Cloudflare**, `up` creates a Pages project and uploads the code that answers
+  the host. The bucket's policy lets anyone read the public keys, and only them.
+- **On CloudFront**, the distribution alone reads those keys.
+
+The address is the same on both: moving changes no link already saved. An upload
+nobody confirms leaves `temp/` after two days. An API that reads `BUCKET_NAME`
+with no `storage()` is refused before anything is deployed.
 
 ### The variables the API gets
 

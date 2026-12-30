@@ -308,7 +308,7 @@ export function siteConfigFromBucket(options: {
 export function uploadToPages(options: {
 	directory: string
 	project: string
-	sha: string
+	sha?: string
 }): Command {
 	return [
 		'pnpm',
@@ -321,8 +321,12 @@ export function uploadToPages(options: {
 		options.project,
 		'--branch',
 		CLOUDFLARE_PRODUCTION_BRANCH,
-		'--commit-hash',
-		options.sha,
+		...(options.sha
+			? [
+					'--commit-hash',
+					options.sha,
+				]
+			: []),
 		'--commit-dirty=true',
 	]
 }

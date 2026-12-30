@@ -386,6 +386,8 @@ export function stageNames(options: {
 		namespace: `${options.stage}.${options.project}.internal`,
 		/** A bucket of one site: `<stage>-<project>-site-<app>-<hash>`. */
 		siteBucket: (app: string) => `${name(siteName(app))}-${suffix}`,
+		/** The files people send: `<stage>-<project>-storage-<hash>`. */
+		storageBucket: `${name('storage')}-${suffix}`,
 		testInboxBucket: testInboxBucketName(options),
 		workersRole: runtimeRoleNames(options.stage, options.project).workers,
 	}
