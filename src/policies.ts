@@ -85,7 +85,7 @@ export const TAG_SCOPED_SERVICES = [
  * and most of these actions accept no resource narrower than `*`. Amplify
  * is not among them: `GetBranch`, `ListBranches`, `ListApps` and
  * `GetArtifactUrl` return the blueprint's secrets and its build — a stage
- * reads its own app and branch through their `turystack:stage` tag.
+ * reads its own apps and branches through their `turystack:stage` tag.
  */
 export const READ_ACTIONS = [
 	'acm:Describe*',
@@ -118,8 +118,8 @@ export const READ_ACTIONS = [
 ]
 
 /**
- * What `deploy-blueprint` does to a build: start it, follow it, stop it
- * when the wait runs out. Each authorizes on the job's ARN alone.
+ * What `deploy-blueprint` and `deploy-page` do to a build: start it, follow
+ * it, stop it when the wait runs out. Each authorizes on the job's ARN alone.
  */
 export const BLUEPRINT_JOB_ACTIONS = [
 	'amplify:GetJob',
@@ -344,6 +344,11 @@ export type PolicyContext = {
 	host?: boolean
 	/** Every DNS name the stage owns in the zone: its records and their ACM validation. */
 	hostNames: readonly string[]
+	/** The stage's pages on Amplify, each as `blueprint` is. */
+	pages?: readonly {
+		appId: string
+		branch: string
+	}[]
 	project: string
 	region: string
 	/** The ARN of the KMS key the Pulumi state's secrets are encrypted with. */
@@ -587,6 +592,13 @@ export function deployGuardrailsArn(context: {
 	stage: Stage
 }): string {
 	return `arn:aws:iam::${context.account}:policy/${deployGuardrailsName(context.stage, context.project)}`
+}
+
+/** A single resource as a string, several as a list. */
+function oneOrMany(resources: string[]): string | string[] {
+	const [first = ''] = resources
+
+	return resources.length === 1 ? first : resources
 }
 
 function deployStatements(context: PolicyContext): PolicyStatement[] {
@@ -1269,13 +1281,22 @@ function deployStatements(context: PolicyContext): PolicyStatement[] {
 		...tagsOwnValue(stage, project),
 	)
 
-	if (context.blueprint) {
+	const amplifyApps = [
+		...(context.blueprint
+			? [
+					context.blueprint,
+				]
+			: []),
+		...(context.pages ?? []),
+	]
+
+	if (amplifyApps.length > 0) {
 		// StartJob and GetJob authorize on the job, which takes no tag
-		// condition: the stage's own app and branch, by id, is the scope.
-		const jobs = arn(
-			context,
-			'amplify',
-			`apps/${context.blueprint.appId}/branches/${context.blueprint.branch}/jobs/*`,
+		// condition: the stage's own apps and branches, by id, are the scope.
+		const jobs = oneOrMany(
+			amplifyApps.map(({ appId, branch }) =>
+				arn(context, 'amplify', `apps/${appId}/branches/${branch}/jobs/*`),
+			),
 		)
 
 		statements.push(
@@ -1293,10 +1314,10 @@ function deployStatements(context: PolicyContext): PolicyStatement[] {
 					'amplify:UpdateDomainAssociation',
 				],
 				Effect: 'Allow',
-				Resource: arn(
-					context,
-					'amplify',
-					`apps/${context.blueprint.appId}/domains/*`,
+				Resource: oneOrMany(
+					amplifyApps.map(({ appId }) =>
+						arn(context, 'amplify', `apps/${appId}/domains/*`),
+					),
 				),
 				Sid: 'BlueprintDomain',
 			},

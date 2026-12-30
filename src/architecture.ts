@@ -4,8 +4,8 @@ import {
 	type Stage,
 } from '@turystack/nestjs-config/env'
 
+import { type AmplifyPiece, amplifyHost, amplifyPieces } from './amplify.js'
 import type {
-	AmplifyDeclaration,
 	EmailDeclaration,
 	InfraDeclaration,
 	NetworkDeclaration,
@@ -74,7 +74,7 @@ export type InfraArchitectureKind =
 export type InfraArchitectureItem = {
 	/** The folder under `apps/`, for what deploys an app. */
 	app?: string
-	/** `api`, `blueprint`, `workers`, `database`, `cache`, `network`, `email`, `realtime`, `site:<key>`. */
+	/** `api`, `blueprint`, `workers`, `database`, `cache`, `network`, `email`, `realtime`, `site:<key>`, `page:<key>`. */
 	id: string
 	kind: InfraArchitectureKind
 	/** By stage (`dev`, `stg`, `prd`): the declared values that stage takes. */
@@ -215,19 +215,21 @@ function siteItem(
 }
 
 function amplifyItem(
-	blueprint: AmplifyDeclaration,
+	{ declared, page }: AmplifyPiece,
 	zone: string | undefined,
 ): InfraArchitectureItem {
 	return {
-		app: blueprint.app,
-		id: 'blueprint',
+		app: declared.app,
+		id: page === undefined ? 'blueprint' : `page:${page}`,
 		kind: 'amplify',
 		stages: perStage((stage) => ({
-			branch: blueprint.branch,
+			branch: declared.branch,
 			secrets: [
-				...blueprint.secrets,
+				...declared.secrets,
 			],
-			...host(stage, blueprint.subdomain, zone),
+			...(zone && {
+				host: amplifyHost(declared, stage, zone),
+			}),
 		})),
 	}
 }
@@ -331,6 +333,9 @@ function withoutDisabled(declaration: InfraDeclaration): InfraDeclaration {
 		...declaration,
 		api: on(declaration.api),
 		blueprint: on(declaration.blueprint),
+		pages: Object.fromEntries(
+			Object.entries(declaration.pages ?? {}).filter(([, entry]) => on(entry)),
+		),
 		sites: Object.fromEntries(
 			Object.entries(declaration.sites ?? {}).filter(([, entry]) => on(entry)),
 		),
@@ -360,11 +365,7 @@ export function infraArchitectureOf(declared: InfraDeclaration): {
 		...Object.entries(declaration.sites ?? {}).map(([key, entry]) =>
 			siteItem(key, entry, zone),
 		),
-		...(declaration.blueprint
-			? [
-					amplifyItem(declaration.blueprint, zone),
-				]
-			: []),
+		...amplifyPieces(declaration).map((piece) => amplifyItem(piece, zone)),
 		...(declaration.workers
 			? [
 					workersItem(declaration.workers, project),

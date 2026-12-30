@@ -20,8 +20,11 @@ import {
 
 import { ALERTS_WEBHOOK_PARAMETER } from './alarm-notices.js'
 import {
+	type AmplifyPiece,
+	amplifyPieces,
+	amplifySettings,
 	BLUEPRINT_BUILD_TIMEOUT_MINUTES,
-	BLUEPRINT_COMMIT_VARIABLE,
+	blueprintPiece,
 } from './amplify.js'
 import {
 	API_FUNCTIONS_PLAN,
@@ -165,6 +168,14 @@ export type StageStackOutputs = {
 	cluster?: string
 	dynamodbMigrationTaskFamily?: string
 	migrationTaskFamily?: string
+	pages?: Record<
+		string,
+		{
+			appId: string
+			branch: string
+			url: string
+		}
+	>
 	privateSubnets?: string[]
 	realtimeApiId?: string
 	realtimeAuthorizer?: string
@@ -254,11 +265,15 @@ export async function upCommand(
 	apiImage: string | undefined,
 ): Promise<StageStackOutputs> {
 	const { declaration } = context
-	// The blueprint's secrets are read from SSM by the stage too.
+	const amplified = amplifyPieces(declaration)
+	// The secrets of the Amplify apps are read from SSM by the stage too.
 	const secrets = [
 		...new Set([
 			...declaration.secrets,
-			...(declaration.blueprint?.secrets ?? []),
+			...amplified.flatMap(({ declared }) => [
+				...declared.secrets,
+				...amplifySettings(declared, declaration),
+			]),
 		]),
 	]
 	const variables = declaration.api?.variables ?? []
@@ -266,21 +281,18 @@ export async function upCommand(
 	const names = secrets.map((key) =>
 		parameterName(stage, declaration.project, key),
 	)
-	// The blueprint's app is bootstrap's: the stage finds it by this parameter.
-	const blueprintApp = declaration.blueprint
-		? parameterName(stage, declaration.project, 'BLUEPRINT_AMPLIFY_APP_ID')
-		: undefined
+	// Each app is bootstrap's: the stage finds it by this parameter.
+	const amplifyApps = amplified.map((piece) => ({
+		parameter: parameterName(stage, declaration.project, piece.appIdParameter),
+		piece,
+	}))
 	const wanted = [
 		...names,
 		...variables.map(({ name }) =>
 			parameterName(stage, declaration.project, name),
 		),
 		...publicKeys.map((key) => parameterName(stage, declaration.project, key)),
-		...(blueprintApp
-			? [
-					blueprintApp,
-				]
-			: []),
+		...amplifyApps.map(({ parameter }) => parameter),
 	]
 
 	if (wanted.length > 0) {
@@ -324,9 +336,18 @@ export async function upCommand(
 			)
 		}
 
-		if (blueprintApp && !found.has(blueprintApp)) {
+		const missingApps = amplifyApps.filter(
+			({ parameter }) => !found.has(parameter),
+		)
+
+		if (missingApps.length > 0) {
 			throw new Error(
-				`${blueprintApp} is missing: the blueprint's Amplify app is created by turystack-infra bootstrap — run it (the infra README, "The blueprint on Amplify") before up`,
+				missingApps
+					.map(
+						({ parameter, piece }) =>
+							`${parameter} is missing: ${ownerOf(piece)} Amplify app is created by turystack-infra bootstrap — run it (the infra README, "The blueprint on Amplify") before up`,
+					)
+					.join('\n'),
 			)
 		}
 	}
@@ -978,7 +999,12 @@ export async function deployRealtimeCommand(
 	await context.shell.run(waitFunctionUpdated(functionName))
 }
 
-/** How often `deploy-blueprint` asks Amplify how its job is doing. */
+/** Whose app a message is about: `the blueprint's`, `pages.landing's`. */
+function ownerOf({ page, where }: AmplifyPiece): string {
+	return page === undefined ? "the blueprint's" : `${where}'s`
+}
+
+/** How often `deploy-blueprint` and `deploy-page` ask Amplify how a job is doing. */
 export const BLUEPRINT_POLL_MILLISECONDS = 15_000
 
 /** A commit's full sha: what `git rev-parse HEAD` prints, which the build spec compares. */
@@ -990,12 +1016,56 @@ const FAILED_JOB_STATUSES = [
 	'FAILED',
 ]
 
+/** The blueprint of one commit on the stage's Amplify app ({@link deployAmplifyApp}). */
+export async function deployBlueprintCommand(
+	context: CommandContext,
+	stage: Stage,
+	sha: string,
+): Promise<void> {
+	const blueprint = required(context.declaration.blueprint, 'blueprint')
+
+	await deployAmplifyApp(context, stage, {
+		command: 'deploy-blueprint',
+		piece: blueprintPiece(blueprint),
+		sha,
+	})
+}
+
+/** One of `pages`, by its key, on the stage's Amplify app ({@link deployAmplifyApp}). */
+export async function deployPageCommand(
+	context: CommandContext,
+	stage: Stage,
+	options: {
+		page: string
+		sha: string
+	},
+): Promise<void> {
+	const pages = amplifyPieces(context.declaration).filter(
+		({ page }) => page !== undefined,
+	)
+	const piece = pages.find(({ page }) => page === options.page)
+
+	if (!piece) {
+		throw new Error(
+			pages.length === 0
+				? `--page ${options.page}: infra/infra.ts has no page on (pages)`
+				: `--page ${options.page}: expected one of ${pages.map(({ page }) => page).join(', ')} (pages in infra/infra.ts that are on)`,
+		)
+	}
+
+	await deployAmplifyApp(context, stage, {
+		command: `deploy-page ${options.page}`,
+		piece,
+		sha: options.sha,
+	})
+}
+
 /**
- * The blueprint of one commit on the stage's Amplify app. Amplify builds
+ * One commit of a Next.js app on the stage's Amplify app. Amplify builds
  * SSR apps itself — it "does not support manual deploys for server-side
  * rendered (SSR) apps" — so the deploy is a build the pipeline starts:
  *
- * 1. the branch's `BLUEPRINT_COMMIT` set to the commit, beside its other
+ * 1. the branch's commit variable set to the commit, beside its other
  *    variables (from a file: they hold the secrets);
  * 2. a `RELEASE` job started. Amplify clones the branch's head; the build
  *    spec checks the commit out and fails when `HEAD` is not it;
@@ -1003,12 +1073,17 @@ const FAILED_JOB_STATUSES = [
  *
  * A rollback is the same command with the previous commit.
  */
-export async function deployBlueprintCommand(
+async function deployAmplifyApp(
 	context: CommandContext,
 	stage: Stage,
-	sha: string,
+	options: {
+		command: string
+		piece: AmplifyPiece
+		sha: string
+	},
 ): Promise<void> {
-	required(context.declaration.blueprint, 'blueprint')
+	const { piece, sha } = options
+	const { label } = piece
 
 	if (!FULL_SHA.test(sha)) {
 		throw new Error(
@@ -1017,8 +1092,14 @@ export async function deployBlueprintCommand(
 	}
 
 	const outputs = await context.engine.outputs(stage)
-	const appId = required(outputs.blueprintAppId, 'blueprintAppId')
-	const branch = required(outputs.blueprintBranch, 'blueprintBranch')
+	const served =
+		piece.page === undefined
+			? {
+					appId: required(outputs.blueprintAppId, 'blueprintAppId'),
+					branch: required(outputs.blueprintBranch, 'blueprintBranch'),
+				}
+			: required(outputs.pages?.[piece.page], piece.where)
+	const { appId, branch } = served
 	const variables = JSON.parse(
 		await context.shell.run(
 			amplifyBranchVariables({
@@ -1030,7 +1111,7 @@ export async function deployBlueprintCommand(
 			},
 		),
 	) as Record<string, string> | null
-	const directory = await mkdtemp(join(tmpdir(), 'turystack-infra-blueprint-'))
+	const directory = await mkdtemp(join(tmpdir(), `turystack-infra-${label}-`))
 	const input = join(directory, 'branch.json')
 
 	try {
@@ -1042,7 +1123,7 @@ export async function deployBlueprintCommand(
 				enableAutoBuild: false,
 				environmentVariables: {
 					...(variables ?? {}),
-					[BLUEPRINT_COMMIT_VARIABLE]: sha,
+					[piece.commitVariable]: sha,
 				},
 			}),
 			{
@@ -1064,6 +1145,7 @@ export async function deployBlueprintCommand(
 			startAmplifyJob({
 				appId,
 				branch,
+				command: options.command,
 				sha,
 			}),
 			{
@@ -1073,7 +1155,7 @@ export async function deployBlueprintCommand(
 	).trim()
 
 	context.log(
-		`blueprint: Amplify job ${jobId} of ${appId}/${branch} builds ${sha}`,
+		`${label}: Amplify job ${jobId} of ${appId}/${branch} builds ${sha}`,
 	)
 
 	const job = {
@@ -1103,31 +1185,31 @@ export async function deployBlueprintCommand(
 				continue
 			}
 
-			await stopBlueprintJob(context, job)
+			await stopAmplifyBuild(context, label, job)
 			throw new Error(
-				`blueprint: Amplify did not answer for job ${jobId} of ${appId}/${branch} ${BLUEPRINT_STATUS_ATTEMPTS} times in a row — the job was stopped`,
+				`${label}: Amplify did not answer for job ${jobId} of ${appId}/${branch} ${BLUEPRINT_STATUS_ATTEMPTS} times in a row — the job was stopped`,
 			)
 		}
 
 		unanswered = 0
 
 		if (status === 'SUCCEED') {
-			context.log(`blueprint: job ${jobId} succeeded`)
+			context.log(`${label}: job ${jobId} succeeded`)
 
 			return
 		}
 
 		if (FAILED_JOB_STATUSES.includes(status)) {
 			throw new Error(
-				`blueprint: Amplify job ${jobId} of ${appId}/${branch} ended ${status} — see its log in the Amplify console`,
+				`${label}: Amplify job ${jobId} of ${appId}/${branch} ended ${status} — see its log in the Amplify console`,
 			)
 		}
 	}
 
 	// A build left running would ship a commit no record names.
-	await stopBlueprintJob(context, job)
+	await stopAmplifyBuild(context, label, job)
 	throw new Error(
-		`blueprint: Amplify job ${jobId} of ${appId}/${branch} did not finish in ${BLUEPRINT_BUILD_TIMEOUT_MINUTES} minutes — the job was stopped`,
+		`${label}: Amplify job ${jobId} of ${appId}/${branch} did not finish in ${BLUEPRINT_BUILD_TIMEOUT_MINUTES} minutes — the job was stopped`,
 	)
 }
 
@@ -1135,8 +1217,9 @@ export async function deployBlueprintCommand(
 const BLUEPRINT_STATUS_ATTEMPTS = 3
 
 /** Stops a job the deploy gave up on; a job already over refuses, which is fine. */
-async function stopBlueprintJob(
+async function stopAmplifyBuild(
 	context: CommandContext,
+	label: string,
 	job: {
 		appId: string
 		branch: string
@@ -1149,7 +1232,7 @@ async function stopBlueprintJob(
 		})
 		.catch(() => {
 			context.log(
-				`blueprint: could not stop job ${job.jobId} — stop it in the Amplify console`,
+				`${label}: could not stop job ${job.jobId} — stop it in the Amplify console`,
 			)
 		})
 }
@@ -1179,19 +1262,51 @@ export async function keptBlueprintStages(
 ): Promise<Stage[]> {
 	const { blueprint } = declaration
 
-	if (!blueprint || isEnabled(blueprint)) {
+	return blueprint
+		? keptStages(declaration, blueprintPiece(blueprint), shell)
+		: []
+}
+
+/** {@link keptBlueprintStages} of each page that is off, by its key; one with no app is left out. */
+export async function keptPageStages(
+	declaration: InfraDeclaration,
+	shell: Shell,
+): Promise<Record<string, Stage[]>> {
+	const kept: Record<string, Stage[]> = {}
+
+	for (const piece of amplifyPieces(declaration)) {
+		const stages =
+			piece.page === undefined
+				? []
+				: await keptStages(declaration, piece, shell)
+
+		if (piece.page !== undefined && stages.length > 0) {
+			kept[piece.page] = stages
+		}
+	}
+
+	return kept
+}
+
+/** The stages that already have the app of a piece that is off. */
+async function keptStages(
+	declaration: InfraDeclaration,
+	{ declared }: AmplifyPiece,
+	shell: Shell,
+): Promise<Stage[]> {
+	if (isEnabled(declared)) {
 		return []
 	}
 
 	const existing = await existingAmplifyApps(declaration, shell)
 
 	return declaredStages(declaration).filter((stage) =>
-		existing.includes(resourceName(stage, declaration.project, blueprint.app)),
+		existing.includes(resourceName(stage, declaration.project, declared.app)),
 	)
 }
 
 /**
- * The GitHub token `bootstrap` creates the blueprint's Amplify apps with,
+ * The GitHub token `bootstrap` creates the project's Amplify apps with,
  * from `githubAccessTokenParameter`. Undefined when the parameter is gone
  * and every app already exists — the token is only sent on creation. Fails
  * with the steps to take when an app is still to be created and there is
@@ -1201,9 +1316,9 @@ export async function blueprintAccessToken(
 	declaration: InfraDeclaration,
 	shell: Shell,
 ): Promise<string | undefined> {
-	const blueprint = declaration.blueprint
+	const pieces = amplifyPieces(declaration)
 
-	if (!blueprint) {
+	if (pieces.length === 0) {
 		return undefined
 	}
 
@@ -1221,9 +1336,16 @@ export async function blueprintAccessToken(
 	}
 
 	const existing = await existingAmplifyApps(declaration, shell)
-	const missing = declaredStages(declaration)
-		.map((stage) => resourceName(stage, declaration.project, blueprint.app))
-		.filter((name) => !existing.includes(name))
+	const missing = pieces
+		.map((piece) => ({
+			names: declaredStages(declaration)
+				.map((stage) =>
+					resourceName(stage, declaration.project, piece.declared.app),
+				)
+				.filter((name) => !existing.includes(name)),
+			piece,
+		}))
+		.filter(({ names }) => names.length > 0)
 
 	if (missing.length === 0) {
 		return undefined
@@ -1231,7 +1353,10 @@ export async function blueprintAccessToken(
 
 	throw new Error(
 		[
-			`${missing.join(', ')}: the blueprint's Amplify app is created connected to GitHub, which takes a personal access token once.`,
+			...missing.map(
+				({ names, piece }) =>
+					`${names.join(', ')}: ${ownerOf(piece)} Amplify app is created connected to GitHub, which takes a personal access token once.`,
+			),
 			`  1. Install the Amplify GitHub App on the repository's GitHub account: ${amplifyGitHubAppInstallUrl(declaration.region)}`,
 			'  2. Create a GitHub personal access token (classic) with the admin:repo_hook scope only.',
 			`  3. aws ssm put-parameter --region ${declaration.region} --type SecureString --name ${parameter} --value '<token>'`,

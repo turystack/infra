@@ -595,6 +595,42 @@ describe('deployPolicy', () => {
 			] as const) {
 				expect(size(document), `${stage} ${name}`).toBeLessThan(6_144 * 0.9)
 			}
+
+			// Two pages more, in what is left.
+			const withPages = {
+				...worst,
+				hostNames: [
+					...hostNames,
+					...Array.from(
+						{
+							length: 2,
+						},
+						(_, index) => `${stage}-page-number-${index}.${zone}`,
+					).flatMap((host) => [
+						host,
+						`_*.${host}`,
+					]),
+				],
+				pages: Array.from(
+					{
+						length: 2,
+					},
+					() => worst.blueprint,
+				),
+			}
+
+			for (const [name, document] of [
+				[
+					'guardrails',
+					deployGuardrailsPolicy(withPages),
+				],
+				[
+					'publish',
+					deployPublishPolicy(withPages),
+				],
+			] as const) {
+				expect(size(document), `${stage} ${name}, pages`).toBeLessThan(6_144)
+			}
 		}
 	})
 

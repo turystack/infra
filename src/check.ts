@@ -1,7 +1,7 @@
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 
-import { blueprintAppRoot } from './amplify.js'
+import { amplifyAppRoot, amplifyPieces } from './amplify.js'
 import { deployedApps, type InfraDeclaration } from './declaration.js'
 import { INFRA_FILE } from './load.js'
 
@@ -15,12 +15,16 @@ export function checkInfra(
 	root: string,
 	declaration: InfraDeclaration,
 ): string[] {
+	const amplifyFolders = new Map(
+		amplifyPieces(declaration).map(({ declared }) => [
+			declared.app,
+			amplifyAppRoot(declared),
+		]),
+	)
+
 	return deployedApps(declaration)
 		.map(({ app, kind }) => ({
-			folder:
-				kind === 'amplify' && declaration.blueprint
-					? blueprintAppRoot(declaration.blueprint)
-					: `apps/${app}`,
+			folder: amplifyFolders.get(app) ?? `apps/${app}`,
 			kind,
 		}))
 		.filter(({ folder }) => !existsSync(join(root, folder, 'package.json')))

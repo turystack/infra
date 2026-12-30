@@ -4,12 +4,16 @@ import * as random from '@pulumi/random'
 import { ENV, type EnvName, type Stage } from '@turystack/nestjs-config/env'
 
 import {
-	BLUEPRINT_BRANCH_IGNORED_CHANGES,
-	BLUEPRINT_SECRETS_VARIABLE,
+	type AmplifyPiece,
+	amplifyBranchIgnoredChanges,
+	amplifyHost,
+	amplifyPieces,
+	servesApex,
 } from './amplify.js'
 import type { ApiFunction } from './api-functions.js'
 import { apiFunctionsStack } from './api-functions-program.js'
 import {
+	type AmplifyDeclaration,
 	apiArchitecture,
 	apiRuntime,
 	containerInsightsOf,
@@ -31,6 +35,7 @@ import {
 	EMAIL_DMARC_POLICY,
 	emailDmarcRecordName,
 	hostName,
+	pageParameters,
 	parameterName,
 	REALTIME_ENVIRONMENT_KEYS,
 	realtimeApiName,
@@ -69,6 +74,13 @@ import {
 export const USE_ORIGIN_CACHE_CONTROL_POLICY =
 	'83da9c7e-98b4-4e11-a168-04f0df8e2c65'
 
+/** Where a stage's branch of an Amplify app is, and answers. */
+type AmplifyBranchOutputs = {
+	appId: pulumi.Output<string>
+	branch: pulumi.Output<string>
+	url: pulumi.Output<string>
+}
+
 /** What a stage's stack exports: what the deploy commands read. */
 export type StageOutputs = {
 	/** The API's functions and their routes, as this deploy left them. */
@@ -86,6 +98,8 @@ export type StageOutputs = {
 	dynamodbMigrationTaskFamily?: pulumi.Output<string>
 	egressIps: pulumi.Output<string>
 	migrationTaskFamily?: pulumi.Output<string>
+	/** Each page's Amplify app, by the page's key: what `deploy-page` builds. */
+	pages?: Record<string, AmplifyBranchOutputs>
 	privateSubnets: pulumi.Output<string[]>
 	/** The realtime API's id, when the project declares `realtime`. */
 	realtimeApiId?: pulumi.Output<string>
@@ -186,7 +200,7 @@ type Written = {
 /**
  * The resources of one stage, as a Pulumi program: the network, the
  * database, the cache, the API without a load balancer, one CloudFront site
- * per SPA, the blueprint on Amplify, the workers' role, SES, and every value
+ * per SPA, the blueprint and the pages on Amplify, the workers' role, SES, and every value
  * an app reads written to `/<stage>/<project>/<KEY>`.
  *
  * `apiImage` is the image tag the API's task definitions are registered
@@ -1316,6 +1330,38 @@ export function stageProgram(
 					`https://${hostName(stage, declared.subdomain, declaration.domain.zone)}`,
 				)
 			}
+
+			for (const declared of declaration.disabledPages ?? []) {
+				write(
+					pageParameters(declared.app).origin,
+					`https://${amplifyHost(declared, stage, declaration.domain.zone)}`,
+				)
+			}
+		}
+
+		// Known before the branch is made: the branch reads the API's address,
+		// and the API reads the page's.
+		const amplifyContext = {
+			name,
+			opts,
+			project,
+			stage,
+			zone: declaration.domain?.zone,
+		}
+
+		for (const { declared } of declaration.api
+			? amplifyPieces(declaration).filter(({ page }) => page !== undefined)
+			: []) {
+			const { appId, origin } = pageParameters(declared.app)
+
+			write(
+				origin,
+				amplifyUrl(
+					declared,
+					amplifyAppId(appId, amplifyContext),
+					amplifyContext,
+				),
+			)
 		}
 
 		// The API, no load balancer: ECS behind API Gateway + VPC Link + Cloud
@@ -1437,89 +1483,31 @@ export function stageProgram(
 			}
 		}
 
-		// The blueprint: the branch of the stage's Amplify app — the app is
-		// bootstrap's — with its secrets read from SSM, and its domain.
-		if (declaration.blueprint) {
-			const blueprint = declaration.blueprint
-			const appId = aws.ssm.getParameterOutput(
-				{
-					name: parameterName(stage, project, 'BLUEPRINT_AMPLIFY_APP_ID'),
-				},
-				opts,
-			).value
-			// The secrets, and their names for the build to write them.
-			const variables = {
-				...Object.fromEntries(
-					blueprint.secrets.map((key) => [
-						key,
-						pulumi.secret(
-							aws.ssm.getParameterOutput(
-								{
-									name: parameterName(stage, project, key),
-									withDecryption: true,
-								},
-								opts,
-							).value,
-						),
-					]),
-				),
-				[BLUEPRINT_SECRETS_VARIABLE]: [
-					...blueprint.secrets,
-				]
-					.sort()
-					.join(' '),
+		// The blueprint and the pages: the branch of the stage's Amplify app —
+		// the app is bootstrap's — with its secrets read from SSM, and its domain.
+		for (const piece of amplifyPieces(declaration)) {
+			const served = amplifyBranch(piece, {
+				...amplifyContext,
+				// Only a page: the blueprint calls no API.
+				...(piece.page !== undefined &&
+					outputs.apiUrl && {
+						apiUrl: outputs.apiUrl,
+					}),
+				written: (key) => written.get(key)?.value,
+			})
+
+			write(piece.urlParameter, served.url)
+
+			if (piece.page === undefined) {
+				outputs.blueprintAppId = served.appId
+				outputs.blueprintBranch = served.branch
+				outputs.blueprintUrl = served.url
+			} else {
+				outputs.pages = {
+					...outputs.pages,
+					[piece.page]: served,
+				}
 			}
-			const branch = new aws.amplify.Branch(
-				name(blueprint.app),
-				{
-					appId,
-					branchName: blueprint.branch,
-					enableAutoBuild: false,
-					enablePullRequestPreview: false,
-					environmentVariables: variables,
-					framework: 'Next.js - SSR',
-					stage: stage === 'prd' ? 'PRODUCTION' : 'DEVELOPMENT',
-				},
-				{
-					...opts,
-					// deploy-blueprint sets the commit to build before each job.
-					ignoreChanges: BLUEPRINT_BRANCH_IGNORED_CHANGES,
-				},
-			)
-			const host = declaration.domain
-				? hostName(stage, blueprint.subdomain, declaration.domain.zone)
-				: undefined
-
-			// The stage's own host is the association's domain, served at its
-			// root: one domain cannot be associated with three apps, so the
-			// zone itself is never one.
-			if (host) {
-				new aws.amplify.DomainAssociation(
-					name(blueprint.app),
-					{
-						appId,
-						domainName: host,
-						subDomains: [
-							{
-								branchName: branch.branchName,
-								prefix: '',
-							},
-						],
-						waitForVerification: false,
-					},
-					opts,
-				)
-			}
-
-			// Amplify serves a branch at https://<branch>.<app id>.amplifyapp.com.
-			const url = host
-				? pulumi.output(`https://${host}`)
-				: pulumi.interpolate`https://${branch.branchName}.${appId}.amplifyapp.com`
-
-			write('BLUEPRINT_URL', url)
-			outputs.blueprintAppId = appId
-			outputs.blueprintBranch = branch.branchName
-			outputs.blueprintUrl = url
 		}
 
 		writtenSettled()
@@ -1540,6 +1528,147 @@ export function stageProgram(
 		}
 
 		return outputs
+	}
+}
+
+type AmplifyContext = {
+	/** The API's address, which a page's server reads as `API_URL`. */
+	apiUrl?: pulumi.Output<string>
+	/** A value the stage writes, by its name. */
+	written?: (key: string) => pulumi.Input<string> | undefined
+	name: (suffix: string) => string
+	opts: {
+		provider: aws.Provider
+	}
+	project: string
+	stage: Stage
+	zone?: string
+}
+
+/** The id of the stage's Amplify app, which `bootstrap` wrote. */
+function amplifyAppId(
+	parameter: string,
+	{ opts, project, stage }: AmplifyContext,
+): pulumi.Output<string> {
+	return aws.ssm.getParameterOutput(
+		{
+			name: parameterName(stage, project, parameter),
+		},
+		opts,
+	).value
+}
+
+/** Where an Amplify app answers: its host, or without a zone the branch's own address. */
+function amplifyUrl(
+	declared: AmplifyDeclaration,
+	appId: pulumi.Output<string>,
+	{ stage, zone }: AmplifyContext,
+): pulumi.Output<string> {
+	return zone
+		? pulumi.output(`https://${amplifyHost(declared, stage, zone)}`)
+		: // Amplify serves a branch at https://<branch>.<app id>.amplifyapp.com.
+			pulumi.interpolate`https://${declared.branch}.${appId}.amplifyapp.com`
+}
+
+/** The branch a stage serves of one Amplify app, and the association of its host. */
+function amplifyBranch(
+	piece: AmplifyPiece,
+	context: AmplifyContext,
+): AmplifyBranchOutputs {
+	const { declared } = piece
+	const { apiUrl, name, opts, project, stage, written, zone } = context
+	const appId = amplifyAppId(piece.appIdParameter, context)
+	const plain: Record<string, pulumi.Input<string>> = {
+		...(apiUrl && {
+			API_URL: apiUrl,
+		}),
+		...Object.fromEntries(
+			(declared.variables ?? []).map((key) => [
+				key,
+				written?.(key) ??
+					aws.ssm.getParameterOutput(
+						{
+							name: parameterName(stage, project, key),
+							withDecryption: true,
+						},
+						opts,
+					).value,
+			]),
+		),
+	}
+	// What the server reads, and the names for the build to write them.
+	const variables = {
+		...plain,
+		...Object.fromEntries(
+			declared.secrets.map((key) => [
+				key,
+				pulumi.secret(
+					aws.ssm.getParameterOutput(
+						{
+							name: parameterName(stage, project, key),
+							withDecryption: true,
+						},
+						opts,
+					).value,
+				),
+			]),
+		),
+		[piece.secretsVariable]: [
+			...Object.keys(plain),
+			...declared.secrets,
+		]
+			.sort()
+			.join(' '),
+	}
+	const branch = new aws.amplify.Branch(
+		name(declared.app),
+		{
+			appId,
+			branchName: declared.branch,
+			enableAutoBuild: false,
+			enablePullRequestPreview: false,
+			environmentVariables: variables,
+			framework: 'Next.js - SSR',
+			stage: stage === 'prd' ? 'PRODUCTION' : 'DEVELOPMENT',
+		},
+		{
+			...opts,
+			// The deploy command sets the commit to build before each job.
+			ignoreChanges: amplifyBranchIgnoredChanges(piece),
+		},
+	)
+	const host = zone ? amplifyHost(declared, stage, zone) : undefined
+
+	// The stage's own host is the association's domain, served at its root:
+	// one domain cannot be associated with three apps, so the zone itself is
+	// only ever prd's, with `apex`, its `www` beside it for the app to redirect.
+	if (host) {
+		new aws.amplify.DomainAssociation(
+			name(declared.app),
+			{
+				appId,
+				domainName: host,
+				subDomains: [
+					'',
+					...(servesApex(declared, stage)
+						? [
+								'www',
+							]
+						: []),
+				].map((prefix) => ({
+					branchName: branch.branchName,
+					prefix,
+				})),
+				waitForVerification: false,
+			},
+			opts,
+		)
+	}
+
+	return {
+		appId,
+		branch: branch.branchName,
+		url: amplifyUrl(declared, appId, context),
 	}
 }
 

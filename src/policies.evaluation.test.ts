@@ -2,7 +2,7 @@ import { STAGES, type Stage } from '@turystack/nestjs-config/env'
 import { describe, expect, it } from 'vitest'
 
 import { ACME } from './__fixtures__/declaration.js'
-import { email } from './declaration.js'
+import { amplify, defineInfra, email } from './declaration.js'
 import { deployRoleWorkflows, testRoleWorkflows } from './github.js'
 import {
 	MOBILE_PUBLISHING_STAGES,
@@ -3028,6 +3028,106 @@ describe("a deploy role writes its stage's mail records, and no one else's", () 
 				change('token-a._domainkey.dev.acme.com', '_dmarc.acme.com'),
 			).decision,
 		).not.toBe('Allow')
+	})
+})
+
+describe("a page on Amplify: each role reaches its own stage's, and prd the zone itself", () => {
+	const declaration = defineInfra({
+		...ACME,
+		domain: {
+			zone: 'acme.com',
+		},
+		email: email({
+			identity: 'acme.com',
+		}),
+		pages: {
+			landing: amplify({
+				apex: true,
+				app: 'landing',
+			}),
+		},
+	})
+	const roleOf = (stage: Stage) => {
+		const context = {
+			...policyContext(stage),
+			hostNames: stageHostNames(declaration, stage),
+			pages: [
+				{
+					appId: `${stage}-landing-app-id`,
+					branch: 'main',
+				},
+			],
+		}
+
+		return {
+			identity: [
+				deployPolicy(context),
+				deployPublishPolicy(context),
+				deployGuardrailsPolicy(context),
+			],
+		}
+	}
+	const start = (app: string) => ({
+		action: 'amplify:StartJob',
+		resource: `arn:aws:amplify:${REGION}:${ACCOUNT}:apps/${app}/branches/main/jobs/*`,
+	})
+	const change = (name: string) => ({
+		action: 'route53:ChangeResourceRecordSets',
+		context: {
+			'route53:ChangeResourceRecordSetsNormalizedRecordNames': [
+				name,
+			],
+		},
+		resource: 'arn:aws:route53:::hostedzone/Z0123456789',
+	})
+
+	it("starts builds of the stage's two apps, and is denied any other's", () => {
+		for (const app of [
+			'dev-blueprint-app-id',
+			'dev-landing-app-id',
+		]) {
+			expect(authorize(roleOf('dev'), start(app)).decision, app).toBe('Allow')
+		}
+
+		for (const app of [
+			'prd-landing-app-id',
+			'stg-blueprint-app-id',
+			'another-app-id',
+		]) {
+			expect(authorize(roleOf('dev'), start(app)).decision, app).toBe(
+				'ExplicitDeny',
+			)
+		}
+	})
+
+	it("writes the zone's own records in prd, and neither its DMARC policy nor another stage's validation", () => {
+		const hash = 'a79865eb4cd1a6ab990a45779b4e0b96'
+
+		for (const name of [
+			'acme.com',
+			'www.acme.com',
+			`_${hash}.acme.com`,
+			`_${hash}.www.acme.com`,
+		]) {
+			expect(authorize(roleOf('prd'), change(name)).decision, name).toBe(
+				'Allow',
+			)
+			expect(authorize(roleOf('dev'), change(name)).decision, name).not.toBe(
+				'Allow',
+			)
+		}
+
+		for (const name of [
+			'_dmarc.acme.com',
+			'_dmarc.dev.acme.com',
+			'dev-landing.acme.com',
+			`_${hash}.dev-landing.acme.com`,
+			'e2e.acme.com',
+		]) {
+			expect(authorize(roleOf('prd'), change(name)).decision, name).not.toBe(
+				'Allow',
+			)
+		}
 	})
 })
 

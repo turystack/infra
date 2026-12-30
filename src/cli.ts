@@ -20,6 +20,7 @@ import {
 	currentCommand,
 	deployApiCommand,
 	deployBlueprintCommand,
+	deployPageCommand,
 	deployRealtimeCommand,
 	deploySiteCommand,
 	discordCommand,
@@ -27,6 +28,7 @@ import {
 	envCommand,
 	imageCommand,
 	keptBlueprintStages,
+	keptPageStages,
 	migrateCommand,
 	mobilePublishCommand,
 	mobileSigningCommand,
@@ -42,6 +44,7 @@ import {
 	enabledInfra,
 	MIGRATIONS,
 	type Migration,
+	withKeptAmplifyApps,
 } from './declaration.js'
 import {
 	delegation,
@@ -74,9 +77,9 @@ default. bootstrap and check are the project's; artifact and image, a commit's.
   bootstrap                       once per account, with a person's credentials:
                                   the state bucket and key, the OIDC roles, the
                                   image repository, the artifact buckets and the
-                                  blueprint's Amplify app of each stage; then,
-                                  with the person's gh, the repository's
-                                  environments and rulesets
+                                  blueprint's and each page's Amplify app of
+                                  each stage; then, with the person's gh, the
+                                  repository's environments and rulesets
   check                           fail when infra/infra.ts is invalid or deploys
                                   an app folder that does not exist
   domain                          the domain zone's name servers, and whether
@@ -96,6 +99,8 @@ default. bootstrap and check are the project's; artifact and image, a commit's.
                                   a site from a commit's artifact
   deploy-blueprint --sha <sha>    Amplify builds the blueprint of that commit;
                                   waits for the job to succeed or fail
+  deploy-page --page <key> --sha <sha>
+                                  the same for one of pages, by its key
   deploy-realtime --sha <sha>     the realtime authorizer from a commit's
                                   workers artifact
   record --sha <sha> [--rollback] append a successful deploy to the stage's
@@ -244,6 +249,9 @@ async function main(): Promise<number> {
 			out: {
 				type: 'string',
 			},
+			page: {
+				type: 'string',
+			},
 			platform: {
 				type: 'string',
 			},
@@ -339,17 +347,16 @@ async function main(): Promise<number> {
 		const githubAccessToken = await blueprintAccessToken(declaration, shell)
 
 		const kept = await keptBlueprintStages(declared, shell)
+		const keptPages = await keptPageStages(declared, shell)
 
 		await ensureStateBackend(declaration, shell)
 
 		const engine = await pulumiEngine(
 			await withExistingZone(
-				kept.length > 0
-					? {
-							...declaration,
-							blueprint: declared.blueprint,
-						}
-					: declaration,
+				withKeptAmplifyApps(declared, {
+					blueprint: kept,
+					pages: keptPages,
+				}),
 				shell,
 			),
 			shell,
@@ -360,12 +367,21 @@ async function main(): Promise<number> {
 			repository,
 			github.subjectPrefix,
 			githubAccessToken,
-			kept.length > 0 ? kept : undefined,
+			{
+				blueprintStages: kept.length > 0 ? kept : undefined,
+				pageStages: keptPages,
+			},
 		)
 
 		if (kept.length > 0) {
 			process.stdout.write(
 				`The blueprint is off (enabled: false): its Amplify app of ${kept.join(', ')} stays, with nothing deployed to it, and serves again once it is turned on.\n`,
+			)
+		}
+
+		for (const [page, stages] of Object.entries(keptPages)) {
+			process.stdout.write(
+				`pages.${page} is off (enabled: false): its Amplify app of ${stages.join(', ')} stays, with nothing deployed to it, and serves again once it is turned on.\n`,
 			)
 		}
 
@@ -390,7 +406,7 @@ async function main(): Promise<number> {
 
 		if (githubAccessToken) {
 			process.stdout.write(
-				`The blueprint's Amplify apps exist and Amplify keeps no token: delete ${githubAccessTokenParameter(declaration.project)} and revoke the GitHub token.\n`,
+				`${declaration.pages ? 'The' : "The blueprint's"} Amplify apps exist and Amplify keeps no token: delete ${githubAccessTokenParameter(declaration.project)} and revoke the GitHub token.\n`,
 			)
 		}
 
@@ -529,6 +545,13 @@ async function main(): Promise<number> {
 			return 0
 		case 'deploy-blueprint':
 			await deployBlueprintCommand(context, stage, option(values.sha, 'sha'))
+
+			return 0
+		case 'deploy-page':
+			await deployPageCommand(context, stage, {
+				page: option(values.page, 'page'),
+				sha: option(values.sha, 'sha'),
+			})
 
 			return 0
 		case 'deploy-realtime':

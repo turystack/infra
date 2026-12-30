@@ -304,6 +304,25 @@ export function siteParameter(app: string, signIn: boolean): string {
 	return signIn ? 'AUTH_APP_URL' : originEnvName(app)
 }
 
+/**
+ * The parameters of a page on Amplify: `<APP>_URL`, its address,
+ * `<APP>_ORIGIN`, the same address as the API reads it, and
+ * `<APP>_AMPLIFY_APP_ID`, the app `bootstrap` made for the stage.
+ */
+export function pageParameters(app: string): {
+	appId: string
+	origin: string
+	url: string
+} {
+	const prefix = app.toUpperCase().replaceAll('-', '_')
+
+	return {
+		appId: `${prefix}_AMPLIFY_APP_ID`,
+		origin: originEnvName(app),
+		url: `${prefix}_URL`,
+	}
+}
+
 /** `api` → `api.acme.com` in prd, `dev-api.acme.com` elsewhere. */
 export function hostName(
 	stage: Stage,
@@ -388,6 +407,24 @@ export function stageEmailIdentity(identity: string, stage: Stage): string {
  */
 export function emailDkimRecordPattern(identity: string): string {
 	return `*._domainkey.${identity}`
+}
+
+/** Where `www` of the zone lives: the page with `apex` redirects it to the zone. */
+export function apexRedirectHost(zone: string): string {
+	return `www.${zone}`
+}
+
+/**
+ * The ACM validation record of the zone itself, `_<hash>.<zone>`, by its exact
+ * length: `_*.<zone>` would also match `_dmarc.<zone>` and every other stage's
+ * validation records. The hash is 32 characters, and AWS's own example of
+ * Amplify's record shows 31.
+ */
+export function apexValidationRecordPatterns(zone: string): string[] {
+	return [
+		31,
+		32,
+	].map((length) => `_${'?'.repeat(length)}.${zone}`)
 }
 
 /** The DMARC policy record of a sending identity: `_dmarc.<identity>`. */
@@ -741,7 +778,7 @@ export function budgetWebhookParameter(project: string): string {
 
 /**
  * Where a person puts, once, the GitHub personal access token `bootstrap`
- * creates the blueprint's Amplify apps with: `/<project>/AMPLIFY_GITHUB_ACCESS_TOKEN`,
+ * creates the project's Amplify apps with: `/<project>/AMPLIFY_GITHUB_ACCESS_TOKEN`,
  * outside every stage's prefix, so no deploy role reads it. Amplify uses
  * the token to authorize the Amplify GitHub App and does not store it; once
  * the apps exist the parameter and the token can be deleted.

@@ -275,7 +275,7 @@ export function invalidateDistribution(distribution: string): Command {
 	]
 }
 
-/** The variables of the blueprint's branch, as a JSON map. */
+/** The variables of an Amplify app's branch, as a JSON map. */
 export function amplifyBranchVariables(options: {
 	appId: string
 	branch: string
@@ -296,7 +296,7 @@ export function amplifyBranchVariables(options: {
 }
 
 /**
- * The branch updated from a JSON file — its variables hold the blueprint's
+ * The branch updated from a JSON file — its variables hold the app's
  * secrets, which never go on a command line.
  */
 export function updateAmplifyBranch(inputFile: string): Command {
@@ -312,12 +312,14 @@ export function updateAmplifyBranch(inputFile: string): Command {
 }
 
 /**
- * A build of the blueprint's branch: job type `RELEASE`, the commit recorded
+ * A build of an app's branch: job type `RELEASE`, the commit recorded
  * on the job. Prints the job's id.
  */
 export function startAmplifyJob(options: {
 	appId: string
 	branch: string
+	/** The `turystack-infra` command that asks for it, in the job's message. */
+	command: string
 	sha: string
 }): Command {
 	return [
@@ -333,7 +335,7 @@ export function startAmplifyJob(options: {
 		'--commit-id',
 		options.sha,
 		'--commit-message',
-		`turystack-infra deploy-blueprint ${options.sha}`,
+		`turystack-infra ${options.command} ${options.sha}`,
 		'--query',
 		'jobSummary.jobId',
 		'--output',

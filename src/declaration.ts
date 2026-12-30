@@ -7,11 +7,15 @@ import {
 	type Stage,
 } from '@turystack/nestjs-config/env'
 
+import { amplifyHost, amplifyPieces, servesApex } from './amplify.js'
 import type { ApiVariable } from './api-variables.js'
 import { recordInfraArchitecture } from './architecture.js'
 import {
+	apexRedirectHost,
+	hostName,
 	PROJECT_NAME_MAX_LENGTH,
 	PROJECT_NAME_PATTERN,
+	pageParameters,
 	siteParameter,
 	WORKERS_IDEMPOTENCY_TABLE,
 } from './names.js'
@@ -522,14 +526,23 @@ function publicKeyProblems(where: string, entry: SiteDeclaration): string[] {
 }
 
 /**
- * The blueprint (Next.js with a server): one Amplify Hosting app per stage,
- * connected to the repository's `branch` through the Amplify GitHub App,
- * built by Amplify only when `deploy-blueprint` asks for a commit →
- * `BLUEPRINT_URL`, `BLUEPRINT_AMPLIFY_APP_ID`. Its secrets are read from
- * SSM into the branch's environment and written into the build's
- * `.env.production`, the one way Amplify hands them to the server.
+ * A Next.js app with a server — the `blueprint`, or one of `pages`: one
+ * Amplify Hosting app per stage, connected to the repository's `branch`
+ * through the Amplify GitHub App, built by Amplify only when
+ * `deploy-blueprint` or `deploy-page` asks for a commit → `BLUEPRINT_URL`,
+ * `BLUEPRINT_AMPLIFY_APP_ID`; `<APP>_URL`, `<APP>_AMPLIFY_APP_ID` for a page.
+ * Its secrets are read from SSM into the branch's environment and written
+ * into the build's `.env.production`, the one way Amplify hands them to the
+ * server.
  */
 export type AmplifyDeclaration = {
+	/**
+	 * A page only, and one of them: in `prd` it answers at the zone itself
+	 * (`acme.com`) and `www.acme.com` redirects to it; the other stages keep
+	 * `<stage>-<subdomain>.<zone>`.
+	 */
+	apex?: boolean
+	/** The folder under `apps/`. */
 	app: string
 	/** The Git branch the Amplify app is connected to: the base branch. */
 	branch: string
@@ -543,27 +556,49 @@ export type AmplifyDeclaration = {
 	 */
 	folder?: string
 	kind: 'amplify'
+	/**
+	 * The catalogued names its server reads, each put in SSM by a person.
+	 * Left out, they are the blueprint's own two in `blueprint`, and none in
+	 * `pages`.
+	 */
 	secrets: readonly EnvName[]
 	subdomain: string
+	/**
+	 * A page only: the plain values its build and its server read, by name. One
+	 * the stage writes (`CONSOLE_ORIGIN`) is taken from it, and any other is put
+	 * in SSM by a person. A page prints them for every visitor, so never a secret.
+	 */
+	variables?: readonly string[]
 }
 
+/** The blueprint's own secrets: `amplify()`'s default, which `defineInfra` takes out of a page. */
+const BLUEPRINT_SECRETS: readonly EnvName[] = [
+	'BLUEPRINT_PASSWORD',
+	'BLUEPRINT_SESSION_SECRET',
+]
+
 export function amplify(options: {
+	apex?: boolean
 	app: string
 	branch?: string
 	enabled?: boolean
 	secrets?: readonly EnvName[]
 	subdomain?: string
+	variables?: readonly string[]
 }): AmplifyDeclaration {
 	return {
+		...(options.apex !== undefined && {
+			apex: options.apex,
+		}),
 		app: options.app,
 		branch: options.branch ?? 'main',
 		...enabledFlag(options),
 		kind: 'amplify',
-		secrets: options.secrets ?? [
-			'BLUEPRINT_PASSWORD',
-			'BLUEPRINT_SESSION_SECRET',
-		],
+		secrets: options.secrets ?? BLUEPRINT_SECRETS,
 		subdomain: options.subdomain ?? options.app,
+		...(options.variables && {
+			variables: options.variables,
+		}),
 	}
 }
 
@@ -898,6 +933,8 @@ export type InfraDeclaration = {
 	 * each will live. Never written by hand.
 	 */
 	disabledSites?: readonly SiteDeclaration[]
+	/** The same of `pages`: what `enabledInfra` took out. Never written by hand. */
+	disabledPages?: readonly AmplifyDeclaration[]
 	/**
 	 * The Route 53 public hosted zone of the project's domain. Without it
 	 * every endpoint keeps its AWS address (the API Gateway and CloudFront
@@ -917,6 +954,11 @@ export type InfraDeclaration = {
 	}
 	email?: EmailDeclaration
 	network: NetworkDeclaration
+	/**
+	 * The Next.js apps Amplify builds and serves beside the blueprint, by a
+	 * name of their own: `{ landing: amplify({ app: 'landing', apex: true }) }`.
+	 */
+	pages?: Readonly<Record<string, AmplifyDeclaration>>
 	/** The repository's name: every resource is `<stage>-<project>-…`. */
 	project: string
 	/**
@@ -958,26 +1000,51 @@ export type InfraInput = Omit<InfraDeclaration, 'email'> & {
 	email?: EmailDeclaration | EmailInput
 }
 
+/** The pages, each left without `secrets` declaring none: the default is the blueprint's. */
+function pagesOf(
+	pages: NonNullable<InfraDeclaration['pages']>,
+): NonNullable<InfraDeclaration['pages']> {
+	return Object.fromEntries(
+		Object.entries(pages).map(([name, page]) => [
+			name,
+			page?.secrets === BLUEPRINT_SECRETS
+				? {
+						...page,
+						secrets: [],
+					}
+				: page,
+		]),
+	)
+}
+
 /**
- * What `infra/infra.ts` exports by default: the declaration, with the one
- * thing it leaves to be derived resolved here — `email()`'s identity, the
- * zone of `domain`. Without a domain it stays unset, and `infraProblems`
- * says so. It also records the declaration for the architecture document
- * (`@turystack/infra/architecture`) — plain data, never a value of the
- * environment.
+ * What `infra/infra.ts` exports by default: the declaration, with what it
+ * leaves to be derived resolved here — `email()`'s identity, the zone of
+ * `domain`, and the secrets of a page that names none. Without a domain the
+ * identity stays unset, and `infraProblems` says so. It also records the
+ * declaration for the architecture document (`@turystack/infra/architecture`)
+ * — plain data, never a value of the environment.
  */
 export function defineInfra(input: InfraInput): InfraDeclaration {
-	// Unchanged — the very object — unless email() is left to the zone.
+	const withPages: InfraInput = input.pages
+		? {
+				...input,
+				pages: pagesOf(input.pages),
+			}
+		: input
+	// Unchanged — the very object — without pages, unless email() is left to the zone.
 	const declaration = (
-		input.email && input.email.identity === undefined && input.domain
+		withPages.email &&
+		withPages.email.identity === undefined &&
+		withPages.domain
 			? {
-					...input,
+					...withPages,
 					email: {
-						identity: input.domain.zone,
+						identity: withPages.domain.zone,
 						kind: 'email',
 					},
 				}
-			: input
+			: withPages
 	) as InfraDeclaration
 
 	recordInfraArchitecture(declaration)
@@ -1006,7 +1073,13 @@ export function isEnabled(piece: { enabled?: boolean }): boolean {
  * them, not declared.
  */
 export function enabledInfra(declaration: InfraDeclaration): InfraDeclaration {
-	const { api, blueprint, workers: workersPiece, ...rest } = declaration
+	const { api, blueprint, pages, workers: workersPiece, ...rest } = declaration
+	const enabledPages = Object.entries(pages ?? {}).filter(([, entry]) =>
+		isEnabled(entry),
+	)
+	const disabledPages = Object.values(pages ?? {}).filter(
+		(entry) => !isEnabled(entry),
+	)
 	const sites = Object.entries(declaration.sites)
 	const disabledSites = sites
 		.map(([, entry]) => entry)
@@ -1022,14 +1095,46 @@ export function enabledInfra(declaration: InfraDeclaration): InfraDeclaration {
 			isEnabled(blueprint) && {
 				blueprint,
 			}),
+		...(disabledPages.length > 0 && {
+			disabledPages,
+		}),
 		...(disabledSites.length > 0 && {
 			disabledSites,
+		}),
+		...(enabledPages.length > 0 && {
+			pages: Object.fromEntries(enabledPages),
 		}),
 		sites: Object.fromEntries(sites.filter(([, entry]) => isEnabled(entry))),
 		...(workersPiece &&
 			isEnabled(workersPiece) && {
 				workers: workersPiece,
 			}),
+	}
+}
+
+/**
+ * What `bootstrap` reads: the pieces that are on, and those that are off
+ * whose Amplify app an earlier one made, which it keeps.
+ */
+export function withKeptAmplifyApps(
+	declared: InfraDeclaration,
+	kept: {
+		blueprint: readonly Stage[]
+		pages: Readonly<Record<string, readonly Stage[]>>
+	},
+): InfraDeclaration {
+	const pages = Object.entries(declared.pages ?? {}).filter(
+		([name, page]) => isEnabled(page) || Object.hasOwn(kept.pages, name),
+	)
+
+	return {
+		...enabledInfra(declared),
+		...(kept.blueprint.length > 0 && {
+			blueprint: declared.blueprint,
+		}),
+		...(pages.length > 0 && {
+			pages: Object.fromEntries(pages),
+		}),
 	}
 }
 
@@ -1282,14 +1387,10 @@ export function deployedApps(declaration: InfraDeclaration): {
 			app: entry.app,
 			kind: 'site' as const,
 		})),
-		...(declaration.blueprint
-			? [
-					{
-						app: declaration.blueprint.app,
-						kind: 'amplify' as const,
-					},
-				]
-			: []),
+		...amplifyPieces(declaration).map(({ declared }) => ({
+			app: declared.app,
+			kind: 'amplify' as const,
+		})),
 		...(declaration.workers
 			? [
 					{
@@ -1322,6 +1423,16 @@ function disabledProblems(declaration: InfraDeclaration): string[] {
 		)
 	}
 
+	for (const [name, entry] of apiRuns && !declaration.domain
+		? Object.entries(declaration.pages ?? {}).filter(
+				([, page]) => !isEnabled(page),
+			)
+		: []) {
+		problems.push(
+			`pages.${name}: enabled: false, but the API reads its address (${pageParameters(entry.app).origin}), and without a domain only a deployed page has one — declare domain: { zone }, or turn pages.${name} on`,
+		)
+	}
+
 	for (const [name, entry] of apiRuns
 		? entries.filter(([, site]) => !isEnabled(site))
 		: []) {
@@ -1351,6 +1462,219 @@ function disabledProblems(declaration: InfraDeclaration): string[] {
 	}
 
 	return problems
+}
+
+/** A page's key: it names its deploy's concurrency group and goes on a command line. */
+const PAGE_KEY = /^[A-Za-z][A-Za-z0-9-]*$/
+
+/** What is not a map of `amplify()` entries. */
+function pagesShapeProblems(pages: unknown): string[] {
+	if (typeof pages !== 'object' || pages === null || Array.isArray(pages)) {
+		return [
+			'pages: expected { <name>: amplify({ app }) }',
+		]
+	}
+
+	return Object.entries(pages).flatMap(([name, page]) => [
+		...(PAGE_KEY.test(name)
+			? []
+			: [
+					`pages: ${JSON.stringify(name)} is not a name of letters, digits and -`,
+				]),
+		...(page?.kind === 'amplify' && Array.isArray(page.secrets)
+			? []
+			: [
+					`pages.${name}: expected amplify({ app })`,
+				]),
+	])
+}
+
+/**
+ * What is wrong with the pages, and with `apex`: each writes `<APP>_URL`,
+ * which must be nobody else's, and answers at hosts no other piece has.
+ */
+function pageProblems(
+	declaration: InfraDeclaration,
+	pieces: readonly [
+		string,
+		{
+			app: string
+			subdomain?: string
+		},
+	][],
+): string[] {
+	const problems: string[] = []
+	const pages = Object.entries(declaration.pages ?? {})
+
+	if (declaration.blueprint?.apex !== undefined) {
+		problems.push(
+			'blueprint.apex: only one of pages answers at the zone itself — take it out of blueprint',
+		)
+	}
+
+	if (declaration.blueprint?.variables !== undefined) {
+		problems.push(
+			'blueprint.variables: only one of pages takes them — take them out of blueprint',
+		)
+	}
+
+	for (const [name, page] of pages) {
+		const where = `pages.${name}`
+
+		if (page.apex !== undefined && typeof page.apex !== 'boolean') {
+			problems.push(
+				`${where}.apex: expected true or false, got ${JSON.stringify(page.apex)}`,
+			)
+		}
+
+		if (page.secrets === BLUEPRINT_SECRETS) {
+			problems.push(
+				`${where}.secrets: the blueprint's — export the declaration through defineInfra, which gives a page without secrets none`,
+			)
+		}
+
+		for (const secret of page.secrets) {
+			if (!Object.hasOwn(ENV, secret)) {
+				problems.push(
+					`${where}.secrets: ${JSON.stringify(secret)} is not in the catalogue of @turystack/nestjs-config/env`,
+				)
+			}
+		}
+
+		for (const variable of page.variables ?? []) {
+			if (!PUBLIC_KEY_NAME.test(variable)) {
+				problems.push(
+					`${where}.variables: expected an environment name, got ${JSON.stringify(variable)}`,
+				)
+			} else if (SECRET_NAME.test(variable)) {
+				problems.push(
+					`${where}.variables: ${variable} names a secret, and every visitor reads what a page prints`,
+				)
+			}
+		}
+
+		const { url } = pageParameters(String(page.app))
+
+		if (Object.hasOwn(ENV, url)) {
+			problems.push(
+				`${where}.app: ${page.app} would write its address to ${url}, which already means something else — name the folder otherwise`,
+			)
+		}
+	}
+
+	const atApex = pages.filter(([, page]) => page.apex === true)
+
+	if (atApex.length > 1) {
+		problems.push(
+			`pages: ${atApex.map(([name]) => name).join(' and ')} both say apex — one page answers at the zone itself`,
+		)
+	}
+
+	if (atApex.length > 0 && !declaration.domain) {
+		problems.push(
+			`pages.${atApex[0]?.[0]}.apex: there is no zone to answer at — declare domain: { zone }`,
+		)
+	}
+
+	return [
+		...problems,
+		...pageHostProblems(declaration, pieces),
+	]
+}
+
+/**
+ * Hosts a page shares with another piece: the `www` its `apex` redirects, or
+ * one stage's name spelling another's (`dev-landing` in `prd`, `landing` in
+ * `dev`). Two pieces with one subdomain are told already.
+ */
+function pageHostProblems(
+	declaration: InfraDeclaration,
+	pieces: readonly [
+		string,
+		{
+			subdomain?: string
+		},
+	][],
+): string[] {
+	const zone = declaration.domain?.zone
+
+	if (!zone) {
+		return []
+	}
+
+	const stages = declaredStages(declaration)
+	const amplifyEntries = new Map(
+		amplifyPieces(declaration).map(({ declared, where }) => [
+			where,
+			declared,
+		]),
+	)
+	// The zone itself is only ever claimed by `apex`, checked above.
+	const others = pieces.flatMap(([where, { subdomain }]) =>
+		subdomain === undefined
+			? []
+			: stages.map((stage) => {
+					const amplified = amplifyEntries.get(where)
+
+					return {
+						host: amplified
+							? amplifyHost(amplified, stage, zone)
+							: hostName(stage, subdomain, zone),
+						stage,
+						subdomain,
+						where,
+					}
+				}),
+	)
+	const claims = Object.entries(declaration.pages ?? {}).flatMap(
+		([name, page]) =>
+			stages.flatMap((stage) =>
+				[
+					amplifyHost(page, stage, zone),
+					...(servesApex(page, stage)
+						? [
+								apexRedirectHost(zone),
+							]
+						: []),
+				].map((host) => ({
+					host,
+					stage,
+					subdomain: page.subdomain,
+					where: `pages.${name}`,
+				})),
+			),
+	)
+	const told = new Set<string>()
+
+	return claims.flatMap((claim) =>
+		others
+			.filter(
+				(other) =>
+					other.host === claim.host &&
+					other.host !== zone &&
+					other.where !== claim.where &&
+					other.subdomain !== claim.subdomain,
+			)
+			.flatMap((other) => {
+				const pair = [
+					claim.where,
+					other.where,
+					claim.host,
+				]
+					.sort()
+					.join(' ')
+
+				if (told.has(pair)) {
+					return []
+				}
+
+				told.add(pair)
+
+				return [
+					`${claim.where}: ${claim.host} (${claim.stage}) is already ${other.where}'s (${other.stage}) — one host, one piece`,
+				]
+			}),
+	)
 }
 
 /** A table's name as DynamoDB takes it, the stage and project in front. */
@@ -1511,6 +1835,10 @@ export function infraProblems(declaration: unknown): string[] {
 		problems.push('sites: expected { <name>: site({ app }) }')
 	}
 
+	if (value.pages !== undefined) {
+		problems.push(...pagesShapeProblems(value.pages))
+	}
+
 	if (!Array.isArray(value.secrets)) {
 		problems.push(
 			"secrets: expected a list of catalogued names (['ACCESS_SECRET'])",
@@ -1563,17 +1891,16 @@ export function infraProblems(declaration: unknown): string[] {
 					SiteDeclaration,
 				],
 		),
-		...(declared.blueprint
-			? [
-					[
-						'blueprint',
-						declared.blueprint,
-					] as [
-						string,
-						AmplifyDeclaration,
-					],
-				]
-			: []),
+		...amplifyPieces(declared).map(
+			({ declared: entry, where }) =>
+				[
+					where,
+					entry,
+				] as [
+					string,
+					AmplifyDeclaration,
+				],
+		),
 		...(declared.workers
 			? [
 					[
@@ -1633,15 +1960,15 @@ export function infraProblems(declaration: unknown): string[] {
 		subdomains.set(piece.subdomain, where)
 	}
 
-	if (
-		declared.blueprint &&
-		(typeof declared.blueprint.branch !== 'string' ||
-			!BRANCH.test(declared.blueprint.branch))
-	) {
-		problems.push(
-			`blueprint.branch: expected the Git branch Amplify builds ('main'), got ${JSON.stringify(declared.blueprint.branch)}`,
-		)
+	for (const { declared: entry, where } of amplifyPieces(declared)) {
+		if (typeof entry.branch !== 'string' || !BRANCH.test(entry.branch)) {
+			problems.push(
+				`${where}.branch: expected the Git branch Amplify builds ('main'), got ${JSON.stringify(entry.branch)}`,
+			)
+		}
 	}
+
+	problems.push(...pageProblems(declared, pieces))
 
 	for (const [name, entry] of Object.entries(declared.sites)) {
 		problems.push(...publicKeyProblems(`sites.${name}.publicKeys`, entry))

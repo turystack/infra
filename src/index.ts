@@ -7,6 +7,7 @@ export {
 	BLUEPRINT_BUILD_TIMEOUT_MINUTES,
 	BLUEPRINT_COMMIT_VARIABLE,
 	blueprintBuildSpec,
+	PAGE_COMMIT_VARIABLE,
 } from './amplify.js'
 export {
 	API_FUNCTIONS_DIRECTORY,
@@ -118,6 +119,7 @@ export {
 	mobileStoreParameterPrefix,
 	PROJECT_NAME_MAX_LENGTH,
 	PROJECT_NAME_PATTERN,
+	pageParameters,
 	parameterName,
 	parameterPrefix,
 	previewRoleName,

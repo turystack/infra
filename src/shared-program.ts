@@ -5,9 +5,14 @@ import type { Stage } from '@turystack/nestjs-config/env'
 import {
 	AMPLIFY_BUILD_TIMEOUT_MINUTES,
 	AMPLIFY_BUILD_TIMEOUT_VARIABLE,
-	blueprintAppRoot,
-	blueprintBuildSpec,
+	type AmplifyPiece,
+	amplifyAppRoot,
+	amplifyBuildSpec,
+	amplifyHost,
+	amplifyPieces,
+	blueprintPiece,
 	MONOREPO_APP_ROOT_VARIABLE,
+	servesApex,
 } from './amplify.js'
 import {
 	apiRuntime,
@@ -23,6 +28,8 @@ import {
 	testRoleWorkflows,
 } from './github.js'
 import {
+	apexRedirectHost,
+	apexValidationRecordPatterns,
 	deployGuardrailsName,
 	deployHostName,
 	deployPublishName,
@@ -95,22 +102,35 @@ export function stageHostNames(
 		...Object.values(declaration.sites).map((site) => site.subdomain),
 		// Kept while a site is off, so turning it back on needs no bootstrap.
 		...(declaration.disabledSites ?? []).map((site) => site.subdomain),
-		declaration.blueprint?.subdomain,
 	].filter((subdomain): subdomain is string => subdomain !== undefined)
+	const pieces = amplifyPieces(declaration)
+	const hosts = [
+		...subdomains.map((subdomain) => hostName(stage, subdomain, zone)),
+		...pieces
+			.filter(({ declared }) => !servesApex(declared, stage))
+			.map(({ declared }) => amplifyHost(declared, stage, zone)),
+	]
+	const apex = pieces.some(({ declared }) => servesApex(declared, stage))
+
+	if (apex) {
+		hosts.push(apexRedirectHost(zone))
+	}
 
 	const sender = declaration.email
 		? stageEmailIdentity(declaration.email.identity, stage)
 		: undefined
 
 	return [
-		...subdomains.flatMap((subdomain) => {
-			const host = hostName(stage, subdomain, zone)
-
-			return [
-				host,
-				`_*.${host}`,
-			]
-		}),
+		...hosts.flatMap((host) => [
+			host,
+			`_*.${host}`,
+		]),
+		...(apex
+			? [
+					zone,
+					...apexValidationRecordPatterns(zone),
+				]
+			: []),
 		// The sending identity's DKIM records, and below prd its DMARC policy.
 		...(sender
 			? [
@@ -125,16 +145,21 @@ export function stageHostNames(
 	].sort()
 }
 
+/** The id of one Amplify app, by stage. */
+type StageApps = Partial<Record<Stage, pulumi.Output<string>>>
+
 export type SharedOutputs = {
 	artifactsBucket: pulumi.Output<string>
 	/** With `domain.create`: the zone's name servers, for the registrar. */
 	domainNameServers?: pulumi.Output<string[]>
 	/** The blueprint's Amplify app of each declared stage, when the project has one. */
-	blueprintApps?: Partial<Record<Stage, pulumi.Output<string>>>
+	blueprintApps?: StageApps
 	/** One per declared stage. */
 	deployRoles: Partial<Record<Stage, pulumi.Output<string>>>
 	imageRepository: pulumi.Output<string>
 	mobileArtifactsBucket: pulumi.Output<string>
+	/** Each page's Amplify app of each declared stage, by the page's key. */
+	pageApps?: Record<string, StageApps>
 	/** Only when `dev` is declared: the role reads the `dev` stack. */
 	previewRole?: pulumi.Output<string>
 	/** One per declared stage. */
@@ -147,8 +172,8 @@ export type SharedOutputs = {
  * stage (scoped to its prefix) and the permissions boundary every role it
  * creates must carry, the read-only preview role, the image
  * repository, the artifacts every stage promotes from, and the mobile
- * builds — `dev/` kept 30 days — and, with a blueprint, its Amplify app
- * of each stage.
+ * builds — `dev/` kept 30 days — and, with a blueprint or pages, the
+ * Amplify app of each in each stage.
  *
  * The Amplify apps are the project's, not a stage's, for two reasons the
  * Amplify API sets. Creating an app connected to GitHub takes a personal
@@ -167,7 +192,7 @@ export type SharedOutputs = {
 export function sharedProgram(
 	declaration: InfraDeclaration,
 	options: {
-		/** The stages whose Amplify app this keeps; every declared one by default. */
+		/** The stages whose blueprint app this keeps; every declared one by default. */
 		blueprintStages?: readonly Stage[]
 		/**
 		 * The GitHub token the Amplify apps are created with, read by
@@ -175,6 +200,8 @@ export function sharedProgram(
 		 * it; once the apps exist it is ignored and may be absent.
 		 */
 		githubAccessToken?: string
+		/** `blueprintStages` of each page, by its key. */
+		pageStages?: Readonly<Record<string, readonly Stage[]>>
 		repository: string
 		secretsKeyArn: string
 		/** How GitHub's tokens name the repository (`readGitHubRepository`). */
@@ -346,62 +373,39 @@ export function sharedProgram(
 		)
 
 		const blueprint = declaration.blueprint
-		const blueprintApps = blueprint
-			? (Object.fromEntries(
-					(options.blueprintStages ?? stages).map((stage) => {
-						const appName = resourceName(stage, project, blueprint.app)
-						const app = new aws.amplify.App(
-							appName,
-							{
-								accessToken: options.githubAccessToken
-									? pulumi.secret(options.githubAccessToken)
-									: undefined,
-								buildSpec: blueprintBuildSpec(blueprint),
-								// Amplify builds only when deploy-blueprint asks.
-								enableAutoBranchCreation: false,
-								enableBranchAutoBuild: false,
-								enableBranchAutoDeletion: false,
-								environmentVariables: {
-									[AMPLIFY_BUILD_TIMEOUT_VARIABLE]: String(
-										AMPLIFY_BUILD_TIMEOUT_MINUTES,
-									),
-									[MONOREPO_APP_ROOT_VARIABLE]: blueprintAppRoot(blueprint),
-								},
-								name: appName,
-								platform: 'WEB_COMPUTE',
-								repository: `https://github.com/${options.repository}`,
-								tags: stageTags(stage, project),
-							},
-							{
-								...opts,
-								// The token only creates the connection; Amplify keeps none.
-								ignoreChanges: [
-									'accessToken',
-								],
-								// Replacing an app would take a new token and a new id in
-								// every stage role: never by accident.
-								protect: true,
-							},
-						)
-
-						new aws.ssm.Parameter(
-							`${appName}-app-id`,
-							{
-								name: parameterName(stage, project, 'BLUEPRINT_AMPLIFY_APP_ID'),
-								tags: stageTags(stage, project),
-								type: 'String',
-								value: app.id,
-							},
-							opts,
-						)
-
-						return [
-							stage,
-							app.id,
-						]
+		const pages = amplifyPieces(declaration).flatMap((piece) =>
+			piece.page === undefined
+				? []
+				: [
+						{
+							...piece,
+							page: piece.page,
+						},
+					],
+		)
+		const appsOf = (piece: AmplifyPiece, kept?: readonly Stage[]): StageApps =>
+			Object.fromEntries(
+				(kept ?? stages).map((stage) => [
+					stage,
+					amplifyApp(piece, {
+						githubAccessToken: options.githubAccessToken,
+						opts,
+						project,
+						repository: options.repository,
+						stage,
+						zone: declaration.domain?.zone,
 					}),
-				) as Partial<Record<Stage, pulumi.Output<string>>>)
+				]),
+			)
+		const blueprintApps = blueprint
+			? appsOf(blueprintPiece(blueprint), options.blueprintStages)
 			: undefined
+		const pageApps: Record<string, StageApps> = Object.fromEntries(
+			pages.map((piece) => [
+				piece.page,
+				appsOf(piece, options.pageStages?.[piece.page]),
+			]),
+		)
 		const deployRoles: Partial<Record<Stage, pulumi.Output<string>>> = {}
 		const testRoles: Partial<Record<Stage, pulumi.Output<string>>> = {}
 		const baseBranch = declaration.baseBranch ?? DEFAULT_BASE_BRANCH
@@ -499,8 +503,22 @@ export function sharedProgram(
 					account,
 					zoneId,
 					blueprintApps?.[stage] ?? pulumi.output(undefined),
+					pulumi.all(
+						pages.flatMap(({ page, declared }) => {
+							const appId = pageApps[page]?.[stage]
+
+							return appId
+								? [
+										{
+											appId,
+											branch: declared.branch,
+										},
+									]
+								: []
+						}),
+					),
 				])
-				.apply(([id, zone, blueprintAppId]) => ({
+				.apply(([id, zone, blueprintAppId, stagePages]) => ({
 					account: id,
 					apiFunctions: apiRuntime(declaration, stage) === 'serverless',
 					blueprint:
@@ -514,6 +532,7 @@ export function sharedProgram(
 					dynamodbMigration: dynamodbMigration(declaration) !== undefined,
 					host: stageUsesHost(declaration, stage),
 					hostNames: stageHostNames(declaration, stage),
+					pages: stagePages,
 					project,
 					region,
 					secretsKeyArn: options.secretsKeyArn,
@@ -733,6 +752,11 @@ export function sharedProgram(
 			deployRoles,
 			imageRepository: repository.repositoryUrl,
 			mobileArtifactsBucket: mobile.bucket,
+			...(pages.length > 0
+				? {
+						pageApps,
+					}
+				: {}),
 			...(preview
 				? {
 						previewRole: preview.arn,
@@ -741,6 +765,80 @@ export function sharedProgram(
 			testRoles,
 		}
 	}
+}
+
+/** The Amplify app of one piece in one stage, and the parameter its `up` finds it by. */
+function amplifyApp(
+	piece: AmplifyPiece,
+	context: {
+		githubAccessToken?: string
+		opts: {
+			provider: aws.Provider
+		}
+		project: string
+		repository: string
+		stage: Stage
+		zone?: string
+	},
+): pulumi.Output<string> {
+	const { opts, project, stage, zone } = context
+	const appName = resourceName(stage, project, piece.declared.app)
+	const app = new aws.amplify.App(
+		appName,
+		{
+			accessToken: context.githubAccessToken
+				? pulumi.secret(context.githubAccessToken)
+				: undefined,
+			buildSpec: amplifyBuildSpec(piece),
+			...(zone && servesApex(piece.declared, stage)
+				? {
+						// Amplify appends the path to a rule that names a domain alone.
+						customRules: [
+							{
+								source: `https://${apexRedirectHost(zone)}`,
+								status: '301',
+								target: `https://${zone}`,
+							},
+						],
+					}
+				: {}),
+			// Amplify builds only when the deploy command asks.
+			enableAutoBranchCreation: false,
+			enableBranchAutoBuild: false,
+			enableBranchAutoDeletion: false,
+			environmentVariables: {
+				[AMPLIFY_BUILD_TIMEOUT_VARIABLE]: String(AMPLIFY_BUILD_TIMEOUT_MINUTES),
+				[MONOREPO_APP_ROOT_VARIABLE]: amplifyAppRoot(piece.declared),
+			},
+			name: appName,
+			platform: 'WEB_COMPUTE',
+			repository: `https://github.com/${context.repository}`,
+			tags: stageTags(stage, project),
+		},
+		{
+			...opts,
+			// The token only creates the connection; Amplify keeps none.
+			ignoreChanges: [
+				'accessToken',
+			],
+			// Replacing an app would take a new token and a new id in
+			// every stage role: never by accident.
+			protect: true,
+		},
+	)
+
+	new aws.ssm.Parameter(
+		`${appName}-app-id`,
+		{
+			name: parameterName(stage, project, piece.appIdParameter),
+			tags: stageTags(stage, project),
+			type: 'String',
+			value: app.id,
+		},
+		opts,
+	)
+
+	return app.id
 }
 
 /**

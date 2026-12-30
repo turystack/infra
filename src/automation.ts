@@ -45,7 +45,10 @@ export async function pulumiEngine(
 			repository: string,
 			subjectPrefix: string,
 			githubAccessToken: string | undefined,
-			blueprintStages?: readonly Stage[],
+			kept?: {
+				blueprintStages?: readonly Stage[]
+				pageStages?: Readonly<Record<string, readonly Stage[]>>
+			},
 		): Promise<Record<string, unknown>>
 	}
 > {
@@ -152,16 +155,11 @@ export async function pulumiEngine(
 		) as StageStackOutputs
 
 	return {
-		async bootstrap(
-			repository,
-			subjectPrefix,
-			githubAccessToken,
-			blueprintStages,
-		) {
+		async bootstrap(repository, subjectPrefix, githubAccessToken, kept) {
 			const stack = await workspace(
 				SHARED_STACK,
 				sharedProgram(declaration, {
-					blueprintStages,
+					...kept,
 					githubAccessToken,
 					repository,
 					secretsKeyArn: (

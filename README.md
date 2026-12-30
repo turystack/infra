@@ -51,6 +51,7 @@ export default defineInfra({
   database: postgres(),
   domain: { zone: 'acme.com' },          // optional: without it, AWS addresses; create: true when bought outside AWS
   network: network(),
+  pages: { landing: amplify({ app: 'landing', apex: true }) }, // optional: more Next.js apps on Amplify
   project: 'acme',
   region: 'us-east-1',
   repository: 'acme-org/acme',           // whose workflows may deploy; bootstrap needs it
@@ -77,6 +78,7 @@ A value may differ by stage: `{ prd: 'db.t4g.medium', default: 'db.t4g.micro' }`
 left out): `amplify({ app: 'blueprint', enabled: false })` stays declared, and
 no command creates it, asks for anything of it or deploys it — `bootstrap`
 wants no GitHub token and makes no Amplify app, `up` wants none of its secrets.
+A page of `pages` turns off the same way.
 What holds data (`postgres()`, `redis()`, buckets) has no `enabled`.
 `@turystack/pipeline` drops its deploy from the same line.
 
@@ -260,7 +262,7 @@ the stage first, then delete the old ones.
 | `redis()` | ElastiCache Valkey/Redis, TLS in transit | `REDIS_URL` (SecureString) |
 | `service()` | ECS Fargate — or, with `runtime: 'host'`, ECS on the host; or, with `'serverless'`, one Lambda per audience and domain (below) — with **no load balancer**: API Gateway HTTP API → VPC Link → Cloud Map (SRV); a migration task definition with the same image; log group; autoscaling when `maximum > minimum` | `API_URL` |
 | `site()` | private S3 bucket (versioned) behind CloudFront with OAC, SPA fallback, `/config.json` (`{ apiBaseUrl, origins, stage }`) | `AUTH_APP_URL` or `<APP>_ORIGIN` |
-| `amplify()` | the branch (`main` by default) of the stage's Amplify Hosting app — the app is `bootstrap`'s — auto-build off, its secrets read from SSM, the stage's host when the zone exists | `BLUEPRINT_URL` (`BLUEPRINT_AMPLIFY_APP_ID` is `bootstrap`'s) |
+| `amplify()` | the branch (`main` by default) of the stage's Amplify Hosting app — the app is `bootstrap`'s — auto-build off, its secrets read from SSM, the stage's host when the zone exists | `BLUEPRINT_URL` (`BLUEPRINT_AMPLIFY_APP_ID` is `bootstrap`'s); a page of `pages`, `<APP>_URL` and `<APP>_ORIGIN` (`<APP>_AMPLIFY_APP_ID`) |
 | `workers()` | the workers' role and security group | `WORKERS_ROLE_ARN`, `WORKERS_VPC_SUBNETS`, `WORKERS_VPC_SECURITY_GROUPS` |
 | `realtime()` | one AppSync Events API `<stage>-<project>-realtime` with one channel namespace per declared entry (`user` and `chat` by default): IAM publishes, a Lambda authorizer (`<stage>-<project>-realtime-authorizer-fn`, the workers' role and network) lets apps connect and subscribe; needs `workers()` — below | `REALTIME_EVENTS_ENDPOINT`, `REALTIME_EVENTS_REGION`, `REALTIME_EVENTS_WEBSOCKET_ENDPOINT`, `REALTIME_EVENTS_NAMESPACES` |
 | `email()` | SES configuration set and identity per stage (`<stage>.<domain>` outside `prd`), verified by its three Easy DKIM CNAMEs in the zone; outside `prd`, the stage's own sending subdomain also publishes `_dmarc.<identity>` = `v=DMARC1; p=reject; adkim=s`; needs `domain.zone` | `SES_CONFIGURATION_SET`, `EMAIL_FROM`, `TEST_EMAIL_DOMAIN`, `TEST_INBOX_BUCKET` (the test inbox is `bootstrap`'s, below) |
@@ -926,7 +928,7 @@ role's policy — one test role per stage, each stage's permissions boundary,
 a read-only preview role for pull requests, the image repository (immutable
 tags), the artifacts bucket (each artifact written once), the mobile
 artifacts bucket (`dev/` kept 30 days) and, with `amplify()`, the
-blueprint's Amplify app of each stage. Then, with the GitHub CLI of the
+Amplify app of the blueprint and of each page in each stage. Then, with the GitHub CLI of the
 person running it, the repository's side of the roles' trust (below).
 
 ### Who may assume a role
@@ -1093,7 +1095,7 @@ characters, and the role can neither detach nor edit the guardrails. A
 second managed policy, `<stage>-<project>-deploy-publish`
 (`deployPublishPolicy`), holds what grows with the project or comes with an
 optional piece — the stage's DNS records (a name per site), its email
-identity and the test inbox's deny, the blueprint's builds, the native
+identity and the test inbox's deny, the blueprint's and the pages' builds, the native
 apps' artifacts and signing — so the inline grants stay the same size
 whatever the project declares. With `workers()`, a third,
 `<stage>-<project>-deploy-workers` (`deployWorkersPolicy`), holds what the
@@ -1269,6 +1271,50 @@ browser):
    encrypted copy in the Pulumi state is useless once revoked. `bootstrap`
    asks for the token again only while an app is still to be created.
 
+### Pages: more Next.js apps on Amplify
+
+`pages` holds every other Next.js app, by a name of its own, and each gets all
+of the above — one app per stage from `bootstrap`, the branch and the host
+from `up`, the deploy role held to its own stage's apps:
+
+```ts
+domain: { zone: 'acme.com' },
+pages: {
+  landing: amplify({ app: 'landing', apex: true }),
+},
+```
+
+- **Folder:** `apps/<app>`. **Parameters:** `<APP>_URL`, `<APP>_ORIGIN` and
+  `<APP>_AMPLIFY_APP_ID` (`LANDING_URL`).
+- **The API:** the page's server reads the API's address as `API_URL`, and the
+  API reads the page's as `<APP>_ORIGIN`, for CORS. A page with
+  `enabled: false` keeps its `<APP>_ORIGIN`, so the API still boots; without a
+  `domain` that is refused, since only a deployed page has an address.
+- **Plain values:** `variables: ['CONSOLE_ORIGIN', 'CONTACT_EMAIL']` hands them to
+  the page's build and server. An address the stage writes is taken from it;
+  any other is read from SSM, and `up` refuses while one is missing. A name
+  that says secret, token, password or private is refused.
+- **Secrets:** none unless listed. `amplify()`'s default is the blueprint's two,
+  and `defineInfra` takes them out of a page.
+- **Build:** the blueprint's build spec, with `PAGE_COMMIT` and `PAGE_SECRETS`
+  as its variables.
+- **Deploy:** `deploy-page --stage <s> --page landing --sha <sha>`, what
+  `deploy-blueprint` does for the blueprint.
+
+**Where it answers.** `<subdomain>.<zone>` in `prd`, `<stage>-<subdomain>.<zone>`
+elsewhere. With `apex: true` it answers in `prd` at the zone itself, and
+`www.<zone>` redirects to it with a 301 (a custom rule of the app); the other
+stages do not change. One page takes the zone, never the blueprint, and two
+pieces with one host are refused.
+
+The zone's mail stays as it is: Amplify adds an address record at `<zone>`, one
+at `www.<zone>` and a validation record, beside the DKIM, DMARC and MX ones, and
+`prd`'s role may write no other name of the zone. An address record already at
+`<zone>` or `www.<zone>` — a site hosted elsewhere — must go before the `up`.
+
+A page added, or its `apex` changed, needs a `bootstrap` before the next `up`:
+the app, its redirect and the role's DNS names are `bootstrap`'s.
+
 ## Alarms on Discord
 
 Every stage has one topic, `<stage>-<project>-alarms`, and one Lambda of the
@@ -1368,6 +1414,7 @@ turystack-infra migrate [postgres|dynamodb] --stage dev  # one migration, or eve
 turystack-infra deploy-api --stage dev --image <sha>  # the tasks, or every function
 turystack-infra deploy-site --stage dev --app console --sha <sha>
 turystack-infra deploy-blueprint --stage dev --sha <sha>  # Amplify builds that commit
+turystack-infra deploy-page --stage dev --page landing --sha <sha>  # the same, for one of pages
 turystack-infra deploy-realtime --stage dev --sha <sha>   # the realtime authorizer, from the workers artifact
 turystack-infra record --stage dev --sha <sha> [--rollback]
 turystack-infra previous --stage prd
@@ -1498,7 +1545,10 @@ whether that fetch is authorized inside Amplify's build is unknown), that
 `nvm install 24` gives Node 24 in the build image and that the SSR runtime
 serves Next.js 16, that a revoked token leaves the GitHub App connection
 working, that `update-branch` keeps the fields it is not sent, and that a
-stage's host can be associated as its own domain.
+stage's host can be associated as its own domain. Of `apex`: that the zone
+can belong to one app while others hold hosts under it, that the 301 of `www`
+runs before the Next.js server, and that Amplify's validation record is as long
+as the role allows (31 or 32 characters after the `_`).
 
 ## Architecture
 
@@ -1517,7 +1567,7 @@ describeArchitecture()
 ```
 
 One item per declared resource (`api`, `blueprint`, `workers`, `database`,
-`cache`, `network`, `email`, `site:<key>`), sorted by id, with each stage's
+`cache`, `network`, `email`, `site:<key>`, `page:<key>`), sorted by id, with each stage's
 values resolved (`{ default, prd }` → the value that stage takes) and the
 names this package already derives (`dev-<project>-api`, the hosts under
 `domain.zone`). `secrets` are catalogue names, never values: nothing is read
