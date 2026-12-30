@@ -901,6 +901,24 @@ describe('the artifacts', () => {
 		)
 		expect(commands.join('\n')).not.toContain('secret-password')
 	})
+
+	it('keeps the API image a repeated run finds under the same sha', async () => {
+		const { commands, context } = fake({
+			...ACCOUNT,
+			'aws ecr describe-images': 'abc123\n',
+			'aws ecr get-login-password': 'secret-password',
+		})
+
+		expect(
+			await imageCommand(context, {
+				root: '/repository',
+				sha: 'abc123',
+			}),
+		).toBe('123456789012.dkr.ecr.us-east-1.amazonaws.com/acme-api:abc123')
+		expect(
+			commands.filter((line) => /^docker (build|push)/.test(line)),
+		).toEqual([])
+	})
 })
 
 describe('the host images', () => {

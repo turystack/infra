@@ -1304,9 +1304,44 @@ export async function checkActiveReceiptRuleSet(
 	)
 }
 
+/** Whether the repository already holds an image under `tag`. */
+function isImageStored(
+	context: CommandContext,
+	repository: string,
+	tag: string,
+): Promise<boolean> {
+	return context.shell
+		.run(
+			[
+				'aws',
+				'ecr',
+				'describe-images',
+				'--region',
+				context.declaration.region,
+				'--repository-name',
+				repository,
+				'--image-ids',
+				`imageTag=${tag}`,
+				'--query',
+				'imageDetails[0].imageTags[0]',
+				'--output',
+				'text',
+			],
+			{
+				capture: true,
+			},
+		)
+		.then(
+			(text) => text.trim() === tag,
+			() => false,
+		)
+}
+
 /**
  * The API's image of a commit, built once and pushed to the project's
- * repository under the commit's sha. Its Dockerfile is the library's.
+ * repository under the commit's sha. Its Dockerfile is the library's. The
+ * repository's tags are immutable, so a run repeated on a commit whose image
+ * is already there keeps it.
  */
 export async function imageCommand(
 	context: CommandContext,
@@ -1375,21 +1410,25 @@ export async function imageCommand(
 				]
 			: []
 
-	await context.shell.run([
-		'docker',
-		'build',
-		...platform,
-		'--file',
-		dockerfile,
-		'--tag',
-		uri,
-		options.root,
-	])
-	await context.shell.run([
-		'docker',
-		'push',
-		uri,
-	])
+	if (await isImageStored(context, names.imageRepository, options.sha)) {
+		context.log(`${uri}: already in the repository`)
+	} else {
+		await context.shell.run([
+			'docker',
+			'build',
+			...platform,
+			'--file',
+			dockerfile,
+			'--tag',
+			uri,
+			options.root,
+		])
+		await context.shell.run([
+			'docker',
+			'push',
+			uri,
+		])
+	}
 
 	const database = context.declaration.database
 
@@ -1430,33 +1469,8 @@ async function hostPostgresImage(
 	},
 ): Promise<void> {
 	const tag = hostPostgresImageTag(options.database.engineVersion)
-	const present = await context.shell
-		.run(
-			[
-				'aws',
-				'ecr',
-				'describe-images',
-				'--region',
-				context.declaration.region,
-				'--repository-name',
-				options.repository,
-				'--image-ids',
-				`imageTag=${tag}`,
-				'--query',
-				'imageDetails[0].imageTags[0]',
-				'--output',
-				'text',
-			],
-			{
-				capture: true,
-			},
-		)
-		.then(
-			(text) => text.trim() === tag,
-			() => false,
-		)
 
-	if (present) {
+	if (await isImageStored(context, options.repository, tag)) {
 		context.log(`${options.uri}: already in the repository`)
 
 		return
