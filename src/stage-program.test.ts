@@ -964,6 +964,28 @@ describe('stageProgram', {
 			).toEqual([])
 		})
 
+		it.each([
+			'cloudflare',
+			'cloudfront',
+		] as const)(
+			"answers at %s's own address without a domain, with no record",
+			async (hosting) => {
+				const { outputs, registered } = await deploy('prd', {
+					...withStorage({
+						hosting,
+					}),
+					domain: undefined,
+				})
+
+				expect(await resolvedValue(outputs.storage?.url)).toMatch(
+					hosting === 'cloudflare'
+						? /^https:\/\/prd-acme-storage\.pages\.dev$/
+						: /^https:\/\/(?!static)/,
+				)
+				expect(named(registered, 'aws:route53/record:Record')).toEqual([])
+			},
+		)
+
 		it('opens nothing while no context is public', async () => {
 			const { registered } = await deploy('prd', {
 				...withStorage({
