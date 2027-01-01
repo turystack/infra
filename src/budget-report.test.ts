@@ -182,13 +182,31 @@ describe('the message', () => {
 		})
 	})
 
-	it('leaves the line of the project out while the tag has no cost, and shows a credit as one', () => {
-		const { lines } = notice([
-			once('EC2', 'Credit', -3),
+	it('leaves the line of the project out while the tag has no cost', () => {
+		expect(notice(daily('EC2', 2)).lines.join('\n')).not.toContain('acme alone')
+	})
+
+	it('shows what was spent when credits pay for all of it, and how much they paid', () => {
+		const paid = notice([
+			...daily('EC2', 3),
+			...daily('EC2', -3).map((cost) => ({
+				...cost,
+				type: 'Credit',
+			})),
+			once('EC2', 'Refund', -1),
 		])
 
-		expect(lines.join('\n')).not.toContain('acme alone')
-		expect(lines[0]).toContain('-$3.00')
+		expect(paid).toMatchObject({
+			color: DISCORD_COLORS.waiting,
+			title: 'At risk: AWS $93.00 projected of $80.00',
+		})
+		expect(paid.lines.slice(0, 5)).toEqual([
+			'**Last closed day (2026-12-20, UTC):** $3.00',
+			'**Month to date:** $60.00',
+			'**Projected for the month:** $93.00 of $80.00 (116%)',
+			'**Paid by AWS credits:** $60.00 of the month',
+			'',
+		])
 	})
 
 	it('names a service only when it is far above its days before, and by enough', () => {

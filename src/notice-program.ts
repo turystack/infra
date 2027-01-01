@@ -432,6 +432,11 @@ export function budgetStack(context: {
 		name,
 		{
 			budgetType: 'COST',
+			// Credits hide what is spent until they run out, and the bill comes at once.
+			costTypes: {
+				includeCredit: false,
+				includeRefund: false,
+			},
 			limitAmount: String(budget.monthlyLimitUsd),
 			limitUnit: 'USD',
 			name,

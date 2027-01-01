@@ -1528,6 +1528,8 @@ role may write it and never read it.
   the month to date, the projection, the limit and the situation — `On track`,
   `At risk` (the projection passes the limit) or `Over limit` (the month
   already did) — then each service, and `Other` with the rest.
+- **Credits never hide the spending.** The report and the warnings count what was
+  used; what AWS credits paid is its own line, so the day they end is no surprise.
 - **The moment it happens**, AWS Budgets warns that a percentage of the limit
   was spent, whatever the report does. A budget with no action costs nothing.
 - **The last closed day is the one before yesterday, in UTC**: AWS refreshes a

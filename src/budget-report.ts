@@ -71,6 +71,7 @@ export type BudgetLine = {
  * plus the average of the last seven closed days for each day left; a
  * charge that comes once — a tax, a fee, a domain — is in the month and not
  * in the average. An account younger than seven days averages the days it has.
+ * AWS credits and refunds stay out: they pay for the use, they do not undo it.
  */
 export function budgetLines(
 	costs: readonly DailyCost[],
@@ -84,11 +85,11 @@ export function budgetLines(
 		new Date(closed).getUTCDate()
 	const weekStart = new Date(closed - 6 * 86_400_000).toISOString().slice(0, 10)
 	const daily = (cost: DailyCost) =>
-		[
-			'Usage',
-			'Credit',
-		].includes(cost.type) && cost.service !== 'Amazon Registrar'
-	const first = costs
+		cost.type === 'Usage' && cost.service !== 'Amazon Registrar'
+	const spent = costs.filter(
+		({ type }) => type !== 'Credit' && type !== 'Refund',
+	)
+	const first = spent
 		.filter((cost) => cost.usd !== 0)
 		.map(({ day }) => day)
 		.sort()[0]
@@ -97,7 +98,7 @@ export function budgetLines(
 		Math.round((closed - Date.parse(averageStart)) / 86_400_000) + 1
 	const lines = new Map<string, BudgetLine>()
 
-	for (const cost of costs) {
+	for (const cost of spent) {
 		const line = lines.get(cost.service) ?? {
 			average: 0,
 			day: 0,
@@ -232,6 +233,10 @@ export function budgetNotice(
 			: []),
 	]
 	const limit = settings.monthlyLimitUsd
+	const month = period.closed.slice(0, 7)
+	const credits = costs
+		.filter(({ day, type }) => type === 'Credit' && day.startsWith(month))
+		.reduce((sum, cost) => sum - cost.usd, 0)
 	const status =
 		all.month >= limit
 			? 'Over limit'
@@ -255,6 +260,11 @@ export function budgetNotice(
 			`**Last closed day (${period.closed}, UTC):** ${usd(all.day)}`,
 			`**Month to date:** ${usd(all.month)}`,
 			`**Projected for the month:** ${usd(all.projection)} of ${usd(limit)} (${Math.round((all.projection / limit) * 100)}%)`,
+			...(credits >= 0.005
+				? [
+						`**Paid by AWS credits:** ${usd(credits)} of the month`,
+					]
+				: []),
 			...(own.length > 0
 				? [
 						`**${settings.project} alone:** ${row(mine)}`,

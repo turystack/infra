@@ -232,6 +232,10 @@ describe('sharedProgram', () => {
 			'arn:aws:mock:us-east-1:123456789012:aws:sns/topic:Topic/acme-budget'
 
 		expect(created?.inputs).toMatchObject({
+			costTypes: {
+				includeCredit: false,
+				includeRefund: false,
+			},
 			limitAmount: '80',
 			limitUnit: 'USD',
 			name: 'acme-budget',
