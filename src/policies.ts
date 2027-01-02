@@ -1434,8 +1434,6 @@ function workersStatements(
 			// A mapping's ARN is an id: the function it feeds scopes it.
 			Action: [
 				'lambda:CreateEventSourceMapping',
-				'lambda:DeleteEventSourceMapping',
-				'lambda:GetEventSourceMapping',
 				'lambda:UpdateEventSourceMapping',
 			],
 			Condition: {
@@ -1453,6 +1451,29 @@ function workersStatements(
 			Effect: 'Allow',
 			Resource: '*',
 			Sid: 'WorkersEventSourceMappings',
+		},
+		{
+			// One already deleted has no function to compare: refused, it reads as
+			// denied and not as gone, and the deploy that deleted it fails.
+			Action: [
+				'lambda:DeleteEventSourceMapping',
+				'lambda:GetEventSourceMapping',
+			],
+			Condition: {
+				...ownTags,
+				ArnLikeIfExists: {
+					'lambda:FunctionArn': regional('lambda', `function:${prefix}*`),
+				},
+				ArnNotLike: {
+					'lambda:FunctionArn': regional(
+						'lambda',
+						`function:${testInboxIndexerName(stage, project)}*`,
+					),
+				},
+			},
+			Effect: 'Allow',
+			Resource: '*',
+			Sid: 'WorkersEventSourceMappingsGone',
 		},
 		{
 			Action: [

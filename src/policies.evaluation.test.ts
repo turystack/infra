@@ -1464,6 +1464,33 @@ describe("a deploy role deploys its stage's workers, and nothing of another stag
 	const regional = (service: string, resource: string) =>
 		`arn:aws:${service}:${REGION}:${ACCOUNT}:${resource}`
 
+	it('reads and deletes a mapping that is already gone, and never one of another function', () => {
+		const deploy = deployRoleWithWorkers('dev')
+		const resource = regional('lambda', 'event-source-mapping:an-id')
+
+		for (const action of [
+			'lambda:DeleteEventSourceMapping',
+			'lambda:GetEventSourceMapping',
+		]) {
+			const decided = (name?: string) =>
+				authorize(deploy, {
+					action,
+					context:
+						name === undefined
+							? {}
+							: {
+									'lambda:FunctionArn': regional('lambda', `function:${name}`),
+								},
+					resource,
+				}).decision
+
+			expect(decided()).toBe('Allow')
+			expect(decided('dev-acme-ord-order-created-fn')).toBe('Allow')
+			expect(decided('prd-acme-ord-order-created-fn')).not.toBe('Allow')
+			expect(decided('dev-other-ord-order-created-fn')).not.toBe('Allow')
+		}
+	})
+
 	it('creates what the SST stack of its stage needs', () => {
 		const deploy = deployRoleWithWorkers('dev')
 		const created = createdBy('dev')
