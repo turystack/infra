@@ -3647,10 +3647,13 @@ describe('the realtime API', () => {
 			applicationPolicy({
 				account: ACCOUNT,
 				project: 'acme',
-				realtimeNamespaces: [
-					'user',
-					'chat',
-				],
+				realtime: {
+					apiId: 'realtimeid',
+					namespaces: [
+						'user',
+						'chat',
+					],
+				},
 				region: REGION,
 				stage,
 			}),
@@ -3685,9 +3688,25 @@ describe('the realtime API', () => {
 				).toBe('ImplicitDeny')
 			}
 
-			// Another project's namespace, another namespace of the stage, and
-			// connecting or subscribing — the apps' part, by the authorizer.
+			// AppSync refused publishes to a tagged namespace: with no tag to
+			// compare, the API's id alone holds the role to its stage.
+			expect(
+				authorize(running, {
+					action: 'appsync:EventPublish',
+					context: {},
+					resource: namespaceArn(),
+				}).decision,
+			).toBe('Allow')
+
+			// Another API, another project's namespace, another namespace of the
+			// stage, and connecting or subscribing — the apps' part, by the
+			// authorizer.
 			for (const request of [
+				{
+					action: 'appsync:EventPublish',
+					context: {},
+					resource: namespaceArn('user', 'anotherid'),
+				},
 				{
 					action: 'appsync:EventPublish',
 					context: taggedWith(stage, 'other'),

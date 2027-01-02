@@ -961,10 +961,13 @@ describe('applicationPolicy', () => {
 
 		const document = applicationPolicy({
 			...CONTEXT,
-			realtimeNamespaces: [
-				'user',
-				'chat',
-			],
+			realtime: {
+				apiId: 'realtimeid',
+				namespaces: [
+					'user',
+					'chat',
+				],
+			},
 			stage: 'stg',
 		})
 
@@ -977,16 +980,10 @@ describe('applicationPolicy', () => {
 				Action: [
 					'appsync:EventPublish',
 				],
-				Condition: {
-					StringEquals: {
-						'aws:ResourceTag/turystack:project': 'acme',
-						'aws:ResourceTag/turystack:stage': 'stg',
-					},
-				},
 				Effect: 'Allow',
 				Resource: [
-					'arn:aws:appsync:us-east-1:123456789012:apis/*/channelNamespace/user',
-					'arn:aws:appsync:us-east-1:123456789012:apis/*/channelNamespace/chat',
+					'arn:aws:appsync:us-east-1:123456789012:apis/realtimeid/channelNamespace/user',
+					'arn:aws:appsync:us-east-1:123456789012:apis/realtimeid/channelNamespace/chat',
 				],
 				Sid: 'StageRealtimePublish',
 			},

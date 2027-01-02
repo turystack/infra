@@ -1716,7 +1716,7 @@ describe('stageProgram with realtime', {
 		)
 	})
 
-	it("lets the API's and the workers' roles publish to the stage's namespaces only, by their tags", async () => {
+	it("lets the API's and the workers' roles publish to the namespaces of the stage's own API only", async () => {
 		const { registered } = await deploy('dev', {
 			...ACME_REALTIME,
 			realtime: realtime({
@@ -1734,16 +1734,10 @@ describe('stageProgram with realtime', {
 			Action: [
 				'appsync:EventPublish',
 			],
-			Condition: {
-				StringEquals: {
-					'aws:ResourceTag/turystack:project': 'acme',
-					'aws:ResourceTag/turystack:stage': 'dev',
-				},
-			},
 			Effect: 'Allow',
 			Resource: [
-				'arn:aws:appsync:us-east-1:123456789012:apis/*/channelNamespace/people',
-				'arn:aws:appsync:us-east-1:123456789012:apis/*/channelNamespace/rooms',
+				'arn:aws:appsync:us-east-1:123456789012:apis/realtimeid/channelNamespace/people',
+				'arn:aws:appsync:us-east-1:123456789012:apis/realtimeid/channelNamespace/rooms',
 			],
 			Sid: 'StageRealtimePublish',
 		}

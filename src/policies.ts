@@ -1725,14 +1725,15 @@ export function permissionsBoundaryPolicy(context: {
 				Sid: 'ProjectImage',
 			},
 			{
-				// The realtime API's ARN is an id: its namespaces are the stage's
-				// by their tags. Publishing only — the apps connect and subscribe
-				// through the authorizer, never as a role of the stage.
+				// The realtime API's id is not known here: the role's own policy names
+				// it, and another stage's tags, when AppSync gives them, refuse.
+				// Publishing only — the apps connect and subscribe through the
+				// authorizer, never as a role of the stage.
 				Action: [
 					'appsync:EventPublish',
 				],
 				Condition: {
-					StringEquals: {
+					StringEqualsIfExists: {
 						[`aws:ResourceTag/${PROJECT_TAG}`]: project,
 						[`aws:ResourceTag/${STAGE_TAG}`]: stage,
 					},
@@ -2151,11 +2152,10 @@ export function applicationPolicy(context: {
 	account: string
 	project: string
 	/**
-	 * The channel namespaces of the stage's realtime API, when it has one:
-	 * the role then publishes to each, by IAM — never connects nor
-	 * subscribes.
+	 * The stage's realtime API, when it has one: the role then publishes to
+	 * each of its namespaces, by IAM — never connects nor subscribes.
 	 */
-	realtimeNamespaces?: readonly string[]
+	realtime?: RealtimePublishTarget
 	region: string
 	sesIdentity?: string
 	stage: Stage
@@ -2323,10 +2323,8 @@ export function applicationPolicy(context: {
 		statements.push(...testInboxStatements(context))
 	}
 
-	if (context.realtimeNamespaces && context.realtimeNamespaces.length > 0) {
-		statements.push(
-			realtimePublishStatement(context, context.realtimeNamespaces),
-		)
+	if (context.realtime && context.realtime.namespaces.length > 0) {
+		statements.push(realtimePublishStatement(context, context.realtime))
 	}
 
 	return {
@@ -2335,12 +2333,15 @@ export function applicationPolicy(context: {
 	}
 }
 
+/** The realtime API a role publishes to, and its channel namespaces. */
+export type RealtimePublishTarget = {
+	apiId: string
+	namespaces: readonly string[]
+}
+
 /**
- * Publishing to the stage's realtime namespaces. An AppSync API's ARN holds
- * its id, never its name (`apis/<id>/channelNamespace/<name>`), so each
- * namespace is reached by name under any API and held to the stage by the
- * tags every resource of it is created with — another stage's or another
- * project's namespace of the same name carries other tags.
+ * Publishing to the namespaces of the stage's own realtime API, by its id.
+ * Never by tags: AppSync refused publishes to a namespace that carries them.
  */
 function realtimePublishStatement(
 	context: {
@@ -2349,21 +2350,19 @@ function realtimePublishStatement(
 		region: string
 		stage: Stage
 	},
-	namespaces: readonly string[],
+	realtime: RealtimePublishTarget,
 ): PolicyStatement {
 	return {
 		Action: [
 			'appsync:EventPublish',
 		],
-		Condition: {
-			StringEquals: {
-				[`aws:ResourceTag/${PROJECT_TAG}`]: context.project,
-				[`aws:ResourceTag/${STAGE_TAG}`]: context.stage,
-			},
-		},
 		Effect: 'Allow',
-		Resource: namespaces.map((namespace) =>
-			arn(context, 'appsync', `apis/*/channelNamespace/${namespace}`),
+		Resource: realtime.namespaces.map((namespace) =>
+			arn(
+				context,
+				'appsync',
+				`apis/${realtime.apiId}/channelNamespace/${namespace}`,
+			),
 		),
 		Sid: 'StageRealtimePublish',
 	}

@@ -62,6 +62,7 @@ import {
 	applicationPolicy,
 	dynamodbMigrationPolicy,
 	permissionsBoundaryArn,
+	type RealtimePublishTarget,
 	serviceTrustPolicy,
 	WORKERS_TRUSTED_SERVICES,
 } from './policies.js'
@@ -834,9 +835,6 @@ export function stageProgram(
 			)
 		}
 
-		// The realtime namespaces, when declared: the API's and the workers'
-		// roles publish to each.
-		const realtimeNamespaces = declaration.realtime?.namespaces
 		// The workers' role and what it needs before a function runs as it:
 		// the realtime authorizer below runs as it too.
 		let realtimeOutputs: Pick<
@@ -884,28 +882,6 @@ export function stageProgram(
 						opts,
 					),
 			)
-			// What the handlers' code reaches; the workers' stack adds its
-			// queues, streams and bus wiring as its own inline policy.
-			new aws.iam.RolePolicy(
-				name('workers-application'),
-				{
-					policy: account.apply((id) =>
-						JSON.stringify(
-							applicationPolicy({
-								account: id,
-								project,
-								realtimeNamespaces,
-								region,
-								sesIdentity,
-								stage,
-							}),
-						),
-					),
-					role: role.id,
-				},
-				opts,
-			)
-
 			write('WORKERS_ROLE_ARN', role.arn)
 			// The bus the workers' stack creates, by its catalogue name: the
 			// API's publisher reads it from here, so an API task that starts
@@ -1103,6 +1079,45 @@ export function stageProgram(
 				realtimeApiId: api.apiId,
 				realtimeAuthorizer: authorizer.name,
 			}
+		}
+
+		// The API's and the workers' roles publish to it.
+		const realtimeNamespaces = declaration.realtime?.namespaces
+		const realtime: pulumi.Output<RealtimePublishTarget | undefined> =
+			realtimeOutputs.realtimeApiId && realtimeNamespaces
+				? realtimeOutputs.realtimeApiId.apply((apiId) => ({
+						apiId,
+						namespaces: realtimeNamespaces,
+					}))
+				: pulumi.output(undefined)
+
+		if (workersRuntime) {
+			// What the handlers' code reaches; the workers' stack adds its
+			// queues, streams and bus wiring as its own inline policy.
+			new aws.iam.RolePolicy(
+				name('workers-application'),
+				{
+					policy: pulumi
+						.all([
+							account,
+							realtime,
+						])
+						.apply(([id, target]) =>
+							JSON.stringify(
+								applicationPolicy({
+									account: id,
+									project,
+									realtime: target,
+									region,
+									sesIdentity,
+									stage,
+								}),
+							),
+						),
+					role: workersRuntime.role.id,
+				},
+				opts,
+			)
 		}
 
 		const certificate = (
@@ -1490,7 +1505,7 @@ export function stageProgram(
 				outputs,
 				privateSubnetIds,
 				project,
-				realtimeNamespaces,
+				realtime,
 				region,
 				runtime: apiRuntime(declaration, stage) ?? 'fargate',
 				secrets: declaration.secrets,
@@ -1913,8 +1928,8 @@ function apiStack(context: {
 	outputs: StageOutputs
 	privateSubnetIds: pulumi.Output<string[]>
 	project: string
-	/** The stage's realtime namespaces, when it has them: the API publishes to each. */
-	realtimeNamespaces?: readonly string[]
+	/** The stage's realtime API, when it has one: the API publishes to it. */
+	realtime: pulumi.Output<RealtimePublishTarget | undefined>
 	region: string
 	/**
 	 * Fargate; the host: ECS on EC2 in bridge mode, a dynamic port; or
@@ -2072,19 +2087,24 @@ function apiStack(context: {
 	new aws.iam.RolePolicy(
 		name('api-task'),
 		{
-			policy: context.account.apply((account) =>
-				JSON.stringify(
-					applicationPolicy({
-						account,
-						project,
-						realtimeNamespaces: context.realtimeNamespaces,
-						region,
-						sesIdentity: context.sesIdentity,
-						stage,
-						testInboxReader: true,
-					}),
+			policy: pulumi
+				.all([
+					context.account,
+					context.realtime,
+				])
+				.apply(([account, realtime]) =>
+					JSON.stringify(
+						applicationPolicy({
+							account,
+							project,
+							realtime,
+							region,
+							sesIdentity: context.sesIdentity,
+							stage,
+							testInboxReader: true,
+						}),
+					),
 				),
-			),
 			role: task.id,
 		},
 		opts,
